@@ -10,10 +10,11 @@ import {
   HorarioBloqueado,
 } from '../services/api';
 import { showErrorAlert } from '../utils/errorHandler';
-import { formatConsultaDateTime } from '../utils/datetime';
-import Colors, { Font, Space, Radius } from '../theme/colors';
-
-const DIAS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+import { alertDialog, confirmDialog } from '../utils/dialog';
+import { buildSaoPauloIso, formatConsultaDateTime, todayIsoInSaoPaulo } from '../utils/datetime';
+import Colors, { Font, Space, Radius, Gradients } from '../theme/colors';
+import { labelDiaSemanaApiCurto } from '../utils/weekdays';
+import { useVoltar } from '../hooks/useVoltar';
 
 const DEFAULT_DISPONIBILIDADE: DisponibilidadeItem[] = [
   { diaSemana: 1, horaInicio: '08:00', horaFim: '18:00', duracaoSlot: 60, ativo: false },
@@ -31,6 +32,14 @@ function mergeDisponibilidade(saved: DisponibilidadeItem[]): DisponibilidadeItem
   });
 }
 
+// Itens que a API devolve com diaSemana fora da grade exibida (ex.: 0 = Domingo).
+// Não são editáveis aqui (decisão de produto pendente), mas precisam voltar no payload
+// de salvar sem alteração para não serem apagados ao salvar a agenda completa.
+function splitForaDaGrade(saved: DisponibilidadeItem[]): DisponibilidadeItem[] {
+  const gradeDias = new Set(DEFAULT_DISPONIBILIDADE.map(d => d.diaSemana));
+  return saved.filter(s => !gradeDias.has(s.diaSemana));
+}
+
 function toMinutes(time: string): number {
   const [h, m] = time.split(':').map(Number);
   if (!Number.isFinite(h) || !Number.isFinite(m)) return Number.NaN;
@@ -39,8 +48,10 @@ function toMinutes(time: string): number {
 
 export default function DoctorSchedule() {
   const navigate = useNavigate();
+  const voltar = useVoltar();
 
   const [disponibilidade, setDisponibilidade] = useState<DisponibilidadeItem[]>(DEFAULT_DISPONIBILIDADE);
+  const [foraDaGrade, setForaDaGrade] = useState<DisponibilidadeItem[]>([]);
   const [bloqueados, setBloqueados] = useState<HorarioBloqueado[]>([]);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -52,24 +63,30 @@ export default function DoctorSchedule() {
   const [newBlockMotivo, setNewBlockMotivo] = useState('');
   const [addingBlock, setAddingBlock] = useState(false);
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+
   useEffect(() => {
     async function load() {
       setLoading(true);
+      setLoadFailed(false);
       try {
         const [disp, blk] = await Promise.all([
           fetchMinhaDisponibilidade(),
           fetchHorariosBloqueados(),
         ]);
         setDisponibilidade(mergeDisponibilidade(disp));
+        setForaDaGrade(splitForaDaGrade(disp));
         setBloqueados(blk);
       } catch (e) {
+        setLoadFailed(true);
         showErrorAlert(e, 'Erro ao carregar agenda');
       } finally {
         setLoading(false);
       }
     }
     load();
-  }, []);
+  }, [reloadKey]);
 
   function updateDay(index: number, field: keyof DisponibilidadeItem, value: unknown) {
     setDisponibilidade(prev => prev.map((d, i) => i === index ? { ...d, [field]: value } : d));
@@ -81,16 +98,17 @@ export default function DoctorSchedule() {
       const inicio = toMinutes(d.horaInicio);
       const fim = toMinutes(d.horaFim);
       if (!Number.isFinite(inicio) || !Number.isFinite(fim) || fim <= inicio) {
-        window.alert(`No dia ${DIAS[d.diaSemana]}, o horário de fim deve ser maior que o horário de início.`);
+        await alertDialog(`No dia ${labelDiaSemanaApiCurto(d.diaSemana)},o horário de fim deve ser maior que o horário de início.`);
         return;
       }
     }
 
     setSaving(true);
     try {
-      const result = await saveMinhaDisponibilidade(disponibilidade);
+      const result = await saveMinhaDisponibilidade([...disponibilidade, ...foraDaGrade]);
       setDisponibilidade(mergeDisponibilidade(result));
-      window.alert('Disponibilidade salva com sucesso!');
+      setForaDaGrade(splitForaDaGrade(result));
+      await alertDialog('Disponibilidade salva com sucesso!', 'Sucesso');
     } catch (e) {
       showErrorAlert(e, 'Erro ao salvar disponibilidade');
     } finally {
@@ -99,14 +117,13 @@ export default function DoctorSchedule() {
   }
 
   async function handleAddBlock() {
-    if (!newBlockDate || !newBlockTime) { window.alert('Informe data e hora do bloqueio'); return; }
+    if (!newBlockDate || !newBlockTime) { await alertDialog('Informe data e hora do bloqueio'); return; }
     setAddingBlock(true);
     try {
-      const [h, m] = newBlockTime.split(':');
-      const dt = new Date(newBlockDate);
-      dt.setHours(parseInt(h), parseInt(m), 0, 0);
+      const dataHora = buildSaoPauloIso(newBlockDate, newBlockTime);
+      if (!dataHora) { await alertDialog('Data ou hora inválida'); return; }
       const novo = await criarHorarioBloqueado({
-        dataHora: dt.toISOString(),
+        dataHora,
         duracao: newBlockDuracao,
         motivo: newBlockMotivo || undefined,
       });
@@ -123,7 +140,8 @@ export default function DoctorSchedule() {
   }
 
   async function handleDeleteBlock(id: string) {
-    if (!window.confirm('Desbloquear este horário?')) return;
+    const confirmed = await confirmDialog('Desbloquear este horário?', 'Desbloquear horário');
+    if (!confirmed) return;
     try {
       await deletarHorarioBloqueado(id);
       setBloqueados(prev => prev.filter(b => b.id !== id));
@@ -145,16 +163,32 @@ export default function DoctorSchedule() {
     <div style={{ minHeight: '100vh', backgroundColor: Colors.bg }}>
       {/* Header */}
       <div style={{
-        background: `linear-gradient(135deg, ${Colors.gradientStart ?? Colors.primary}, ${Colors.gradientEnd ?? Colors.primaryDark ?? Colors.primary})`,
-        padding: '28px 16px 16px', borderRadius: `0 0 ${Radius.xl ?? 20}px ${Radius.xl ?? 20}px`,
-        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+        background: Gradients.doctorHeader,
+        padding: '28px 16px 16px', borderRadius: `0 0 ${Radius.xl}px ${Radius.xl}px`,
+        display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center',
       }}>
-        <button onClick={() => navigate(-1)} style={{ color: '#fff', fontSize: Font.sm, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}>← Voltar</button>
+        <button onClick={voltar} style={{ justifySelf: 'start', color: '#fff', fontSize: Font.sm, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}>← Voltar</button>
         <span style={{ color: '#fff', fontSize: Font.lg - 2, fontWeight: 800, letterSpacing: -0.3 }}>Minha Agenda</span>
-        <div style={{ width: 60 }} />
       </div>
 
       <div style={{ padding: 20 }}>
+        {loadFailed ? (
+          <div
+            role="alert"
+            style={{ backgroundColor: Colors.errorLight, border: `1px solid ${Colors.error}40`, borderRadius: Radius.md, padding: Space.lg }}
+          >
+            <p style={{ fontSize: Font.sm, fontWeight: 600, color: Colors.errorText, marginBottom: Space.md }}>
+              Não foi possível carregar sua agenda. Para não sobrescrever sua disponibilidade com valores padrão, a edição está desativada.
+            </p>
+            <button
+              type="button"
+              onClick={() => setReloadKey(k => k + 1)}
+              style={{ backgroundColor: Colors.primary, color: '#fff', border: 'none', borderRadius: Radius.md, padding: `${Space.sm + 2}px ${Space.lg}px`, fontSize: Font.sm, fontWeight: 700, cursor: 'pointer' }}
+            >
+              Tentar novamente
+            </button>
+          </div>
+        ) : (<>
         {/* ── Disponibilidade semanal ── */}
         <div style={{ backgroundColor: Colors.card, borderRadius: Radius.lg, padding: Space.xl, marginBottom: 20, boxShadow: '0 4px 12px rgba(0,0,0,0.06)' }}>
           <h3 style={{ fontSize: Font.md + 1, fontWeight: 800, color: Colors.textPrimary, marginBottom: 4 }}>Disponibilidade Semanal</h3>
@@ -170,7 +204,7 @@ export default function DoctorSchedule() {
             }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: d.ativo ? 12 : 0 }}>
                 <span style={{ fontSize: Font.sm + 1, fontWeight: 700, color: d.ativo ? Colors.primary : Colors.textPrimary }}>
-                  {DIAS[d.diaSemana]}
+                  {labelDiaSemanaApiCurto(d.diaSemana)}
                 </span>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
                   <span style={{ fontSize: Font.xs + 1, color: Colors.textSecondary }}>{d.ativo ? 'Ativo' : 'Inativo'}</span>
@@ -186,7 +220,7 @@ export default function DoctorSchedule() {
               {d.ativo && (
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
                   <div style={{ flex: 1, minWidth: 110 }}>
-                    <label style={{ fontSize: 11, color: Colors.textSecondary, fontWeight: 600, display: 'block', marginBottom: 4 }}>INÍCIO</label>
+                    <label style={{ fontSize: 12, color: Colors.textSecondary, fontWeight: 600, display: 'block', marginBottom: 4 }}>INÍCIO</label>
                     <input
                       type="time"
                       value={d.horaInicio}
@@ -195,7 +229,7 @@ export default function DoctorSchedule() {
                     />
                   </div>
                   <div style={{ flex: 1, minWidth: 110 }}>
-                    <label style={{ fontSize: 11, color: Colors.textSecondary, fontWeight: 600, display: 'block', marginBottom: 4 }}>FIM</label>
+                    <label style={{ fontSize: 12, color: Colors.textSecondary, fontWeight: 600, display: 'block', marginBottom: 4 }}>FIM</label>
                     <input
                       type="time"
                       value={d.horaFim}
@@ -204,7 +238,7 @@ export default function DoctorSchedule() {
                     />
                   </div>
                   <div style={{ flex: 1, minWidth: 110 }}>
-                    <label style={{ fontSize: 11, color: Colors.textSecondary, fontWeight: 600, display: 'block', marginBottom: 4 }}>SLOT (min)</label>
+                    <label style={{ fontSize: 12, color: Colors.textSecondary, fontWeight: 600, display: 'block', marginBottom: 4 }}>SLOT (min)</label>
                     <select
                       value={d.duracaoSlot ?? 60}
                       onChange={e => updateDay(i, 'duracaoSlot', parseInt(e.target.value))}
@@ -242,17 +276,17 @@ export default function DoctorSchedule() {
           {/* Add block form */}
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: Space.md }}>
             <div style={{ flex: '1 1 140px' }}>
-              <label style={{ fontSize: 11, color: Colors.textSecondary, fontWeight: 600, display: 'block', marginBottom: 4 }}>DATA</label>
+              <label style={{ fontSize: 12, color: Colors.textSecondary, fontWeight: 600, display: 'block', marginBottom: 4 }}>DATA</label>
               <input
                 type="date"
                 value={newBlockDate}
-                min={new Date().toISOString().split('T')[0]}
+                min={todayIsoInSaoPaulo()}
                 onChange={e => setNewBlockDate(e.target.value)}
                 style={{ width: '100%', backgroundColor: Colors.inputBg, borderRadius: Radius.sm, padding: '8px 10px', border: `1px solid ${Colors.border}`, fontSize: Font.sm, color: Colors.textPrimary }}
               />
             </div>
             <div style={{ flex: '1 1 100px' }}>
-              <label style={{ fontSize: 11, color: Colors.textSecondary, fontWeight: 600, display: 'block', marginBottom: 4 }}>HORA</label>
+              <label style={{ fontSize: 12, color: Colors.textSecondary, fontWeight: 600, display: 'block', marginBottom: 4 }}>HORA</label>
               <input
                 type="time"
                 value={newBlockTime}
@@ -261,7 +295,7 @@ export default function DoctorSchedule() {
               />
             </div>
             <div style={{ flex: '1 1 100px' }}>
-              <label style={{ fontSize: 11, color: Colors.textSecondary, fontWeight: 600, display: 'block', marginBottom: 4 }}>DURAÇÃO (min)</label>
+              <label style={{ fontSize: 12, color: Colors.textSecondary, fontWeight: 600, display: 'block', marginBottom: 4 }}>DURAÇÃO (min)</label>
               <select
                 value={newBlockDuracao}
                 onChange={e => setNewBlockDuracao(parseInt(e.target.value))}
@@ -321,6 +355,7 @@ export default function DoctorSchedule() {
             </div>
           )}
         </div>
+        </>)}
 
         <div style={{ height: 40 }} />
       </div>

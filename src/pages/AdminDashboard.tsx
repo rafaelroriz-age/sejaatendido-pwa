@@ -1,6 +1,8 @@
-import { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { formatRoleLabel } from '../utils/labels';
 import { getUser, clearAuthSession, User } from '../storage/localStorage';
+import { performLogout } from '../utils/logout';
 import {
   fetchAdminDashboard,
   fetchMedicosPendentes,
@@ -16,6 +18,9 @@ import {
   Consulta,
 } from '../services/api';
 import { showErrorAlert } from '../utils/errorHandler';
+import { alertDialog, confirmDialog, promptDialog } from '../utils/dialog';
+import { formatBRL } from '../utils/format';
+import { maskCpfPartial } from '../utils/cpf';
 import Colors, { Font, Space, Radius } from '../theme/colors';
 import Avatar from '../components/Avatar';
 import Card from '../components/Card';
@@ -32,6 +37,11 @@ import {
 import { formatConsultaDate, formatConsultaDateTime } from '../utils/datetime';
 
 type Tab = 'pendentes' | 'medicos' | 'consultas' | 'usuarios';
+const TAB_ORDER: Tab[] = ['pendentes', 'medicos', 'consultas', 'usuarios'];
+const tabId = (t: Tab) => `admin-tab-${t}`;
+const panelId = (t: Tab) => `admin-panel-${t}`;
+
+interface BatchSummary { aprovados: number; falhas: string[]; }
 
 function StatusBadge({ status }: { status?: string }) {
   const s = (status ?? '').toUpperCase();
@@ -49,7 +59,7 @@ function StatusBadge({ status }: { status?: string }) {
   else if (s.includes('CANCEL') || s.includes('RECUS')) { bg = Colors.errorLight; color = Colors.error; label = 'Cancelada'; }
   else if (s.includes('CONCLU') || s.includes('FINALIZ')) { bg = Colors.infoLight; color = Colors.info; label = 'Concluída'; }
   return (
-    <span style={{ backgroundColor: bg, color, fontSize: 11, fontWeight: 700, padding: '3px 10px', borderRadius: Radius.full }}>
+    <span style={{ backgroundColor: bg, color, fontSize: 12, fontWeight: 700, padding: '3px 10px', borderRadius: Radius.full }}>
       {label}
     </span>
   );
@@ -69,6 +79,7 @@ export default function AdminDashboard() {
   const [loadingInit, setLoadingInit] = useState(true);
   const [loadingTab, setLoadingTab] = useState(false);
   const [actionId, setActionId] = useState<string | null>(null);
+  const [batchSummary, setBatchSummary] = useState<BatchSummary | null>(null);
 
   useEffect(() => {
     async function init() {
@@ -111,22 +122,37 @@ export default function AdminDashboard() {
   useEffect(() => { loadTab(tab); }, [tab, loadTab]);
 
   async function handleLogout() {
-    await clearAuthSession();
+    await performLogout();
     navigate('/login', { replace: true });
+  }
+
+  async function aprovarEmLote(lista: AdminMedico[]) {
+    setBatchSummary(null);
+    const results = await Promise.allSettled(lista.map(m => aprovarMedico(m.id)));
+    const falhas: string[] = [];
+    let aprovados = 0;
+    results.forEach((r, i) => {
+      if (r.status === 'fulfilled') aprovados++;
+      else falhas.push(lista[i].usuario?.nome ?? lista[i].id);
+    });
+    if (aprovados > 0 && stats) {
+      setStats({
+        ...stats,
+        medicosPendentes: Math.max(0, stats.medicosPendentes - aprovados),
+        medicosAprovados: stats.medicosAprovados + aprovados,
+      });
+    }
+    setBatchSummary({ aprovados, falhas });
+    setActionId(null);
+    await loadTab('pendentes');
   }
 
   async function handleAprovarTodos() {
     if (pendentes.length === 0) return;
-    if (!window.confirm(`Aprovar todos os ${pendentes.length} médicos pendentes? Um email será enviado a cada um.`)) return;
+    const confirmed = await confirmDialog(`Aprovar todos os ${pendentes.length} médicos pendentes? Um email será enviado a cada um.`, 'Aprovar todos');
+    if (!confirmed) return;
     setActionId('__all__');
-    let aprovados = 0;
-    for (const m of pendentes) {
-      try { await aprovarMedico(m.id); aprovados++; } catch { /* skip individual failures */ }
-    }
-    setPendentes([]);
-    if (stats) setStats({ ...stats, medicosPendentes: 0, medicosAprovados: stats.medicosAprovados + aprovados });
-    setActionId(null);
-    window.alert(`${aprovados} médico(s) aprovado(s) com sucesso!`);
+    await aprovarEmLote(pendentes);
   }
 
   function hasCrmValidado(m: AdminMedico): boolean {
@@ -141,72 +167,65 @@ export default function AdminDashboard() {
 
   async function handleAutoAprovarCrmValidado() {
     const candidatos = pendentes.filter(hasCrmValidado);
-    if (candidatos.length === 0) {
-      window.alert('Nenhum médico pendente com CRM validado encontrado.');
-      return;
-    }
-    if (!window.confirm(`Autoaprovar ${candidatos.length} médico(s) com CRM validado?`)) return;
-
+    if (candidatos.length === 0) return;
+    const confirmed = await confirmDialog(`Autoaprovar ${candidatos.length} médico(s) com CRM validado?`, 'Autoaprovar CRM validado');
+    if (!confirmed) return;
     setActionId('__crm__');
-    let aprovados = 0;
-    for (const m of candidatos) {
-      try {
-        await aprovarMedico(m.id);
-        aprovados++;
-      } catch {
-        // ignore individual failures and continue
-      }
-    }
+    await aprovarEmLote(candidatos);
+  }
 
-    if (aprovados > 0) {
-      setPendentes(prev => prev.filter(m => !candidatos.some(c => c.id === m.id)));
-      if (stats) {
-        setStats({
-          ...stats,
-          medicosPendentes: Math.max(0, stats.medicosPendentes - aprovados),
-          medicosAprovados: stats.medicosAprovados + aprovados,
-        });
-      }
-    }
-
-    setActionId(null);
-    window.alert(`${aprovados} médico(s) autoaprovado(s) por CRM validado.`);
+  function handleTabKeyDown(e: React.KeyboardEvent, current: Tab) {
+    const i = TAB_ORDER.indexOf(current);
+    let next: number | null = null;
+    if (e.key === 'ArrowRight') next = (i + 1) % TAB_ORDER.length;
+    else if (e.key === 'ArrowLeft') next = (i - 1 + TAB_ORDER.length) % TAB_ORDER.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = TAB_ORDER.length - 1;
+    if (next === null) return;
+    e.preventDefault();
+    const t = TAB_ORDER[next];
+    setTab(t);
+    document.getElementById(tabId(t))?.focus();
   }
 
   async function handleAprovar(id: string) {
-    if (!window.confirm('Aprovar este médico? Um email será enviado automaticamente.')) return;
+    const confirmed = await confirmDialog('Aprovar este médico? Um email será enviado automaticamente.', 'Aprovar médico');
+    if (!confirmed) return;
     setActionId(id);
     try {
       await aprovarMedico(id);
       setPendentes(p => p.filter(m => m.id !== id));
       if (stats) setStats({ ...stats, medicosPendentes: Math.max(0, stats.medicosPendentes - 1), medicosAprovados: stats.medicosAprovados + 1 });
-      window.alert('Médico aprovado! Email enviado ao médico.');
+      await alertDialog('Médico aprovado! Email enviado ao médico.', 'Sucesso');
     } catch (error) {
       showErrorAlert(error, 'Erro ao aprovar médico');
     } finally { setActionId(null); }
   }
 
   async function handleRejeitar(id: string) {
-    const motivo = window.prompt('Informe o motivo da rejeição:');
-    if (!motivo || !motivo.trim()) { window.alert('Informe o motivo da rejeição.'); return; }
+    const motivo = await promptDialog('Informe o motivo da rejeição:', 'Rejeitar médico');
+    if (!motivo || !motivo.trim()) { await alertDialog('Informe o motivo da rejeição.'); return; }
+    const confirmed = await confirmDialog('Rejeitar este médico com o motivo informado?', 'Rejeitar médico');
+    if (!confirmed) return;
     setActionId(id);
     try {
       await rejeitarMedico(id, motivo.trim());
       setPendentes(p => p.filter(m => m.id !== id));
       if (stats) setStats({ ...stats, medicosPendentes: Math.max(0, stats.medicosPendentes - 1) });
-      window.alert('Médico rejeitado.');
+      await alertDialog('Médico rejeitado.', 'Sucesso');
     } catch (error) {
       showErrorAlert(error, 'Erro ao rejeitar médico');
     } finally { setActionId(null); }
   }
 
   async function handleDeleteUsuario(id: string, nome: string) {
-    if (!window.confirm(`Deletar "${nome}" e todos os dados vinculados?\n\nEsta ação é irreversível.`)) return;
+    const confirmed = await confirmDialog(`Deletar "${nome}" e todos os dados vinculados?\n\nEsta ação é irreversível.`, 'Deletar usuário');
+    if (!confirmed) return;
     setActionId(id);
     try {
       await deleteAdminUsuario(id);
       setUsuarios(u => u.filter(x => x.id !== id));
-      window.alert('Usuário deletado com sucesso.');
+      await alertDialog('Usuário deletado com sucesso.', 'Sucesso');
     } catch (error) {
       showErrorAlert(error, 'Erro ao deletar usuário');
     } finally { setActionId(null); }
@@ -243,8 +262,10 @@ export default function AdminDashboard() {
     { label: 'Aprovados', value: stats.medicosAprovados, icon: 'check-circle' as const, color: Colors.success, bg: Colors.successLight },
     { label: 'Pendentes', value: stats.medicosPendentes, icon: 'clock' as const, color: Colors.warning, bg: Colors.warningLight },
     { label: 'Consultas', value: stats.totalConsultas, icon: 'clipboard-list' as const, color: Colors.info, bg: Colors.infoLight },
-    { label: 'Receita', value: `R$${Math.floor((stats.receitaTotal ?? 0) / 100)}`, icon: 'dollar-sign' as const, color: Colors.success, bg: Colors.successLight },
+    { label: 'Receita', value: formatBRL((stats.receitaTotal ?? 0) / 100), icon: 'dollar-sign' as const, color: Colors.success, bg: Colors.successLight },
   ] : [];
+
+  const crmCandidatosCount = pendentes.filter(hasCrmValidado).length;
 
   return (
     <div style={{ minHeight: '100vh', backgroundColor: Colors.bg }}>
@@ -266,7 +287,7 @@ export default function AdminDashboard() {
 
       <div style={{ padding: '20px 16px' }}>
         {statCards.length > 0 && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: Space.xl }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(96px, 1fr))', gap: 8, marginBottom: Space.xl, maxWidth: 560, width: '100%', marginLeft: 'auto', marginRight: 'auto' }}>
             {statCards.map(s => (
               <Card key={s.label} style={{ textAlign: 'center', padding: 12 }}>
                 <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 4 }}><Icon name={s.icon} color={s.color} size={20} /></div>
@@ -296,9 +317,9 @@ export default function AdminDashboard() {
           </button>
         </div>
 
-        <div style={{ display: 'flex', gap: 4, backgroundColor: Colors.inputBg, borderRadius: Radius.md, padding: 4, marginBottom: Space.lg, overflowX: 'auto' }}>
+        <div role="tablist" aria-label="Seções do painel" style={{ display: 'flex', gap: 4, backgroundColor: Colors.inputBg, borderRadius: Radius.md, padding: 4, marginBottom: Space.lg, overflowX: 'auto' }}>
           {TABS.map(t => (
-            <button key={t.key} onClick={() => setTab(t.key)} style={{
+            <button key={t.key} id={tabId(t.key)} role="tab" aria-selected={tab === t.key} aria-controls={panelId(t.key)} tabIndex={tab === t.key ? 0 : -1} onKeyDown={e => handleTabKeyDown(e, t.key)} onClick={() => setTab(t.key)} style={{
               flex: '0 0 auto', padding: `${Space.sm}px ${Space.md}px`, borderRadius: Radius.sm,
               border: 'none', cursor: 'pointer', whiteSpace: 'nowrap', fontSize: Font.xs + 1, fontWeight: 700,
               backgroundColor: tab === t.key ? Colors.admin : 'transparent',
@@ -310,6 +331,16 @@ export default function AdminDashboard() {
           ))}
         </div>
 
+        <div role="tabpanel" id={panelId(tab)} aria-labelledby={tabId(tab)} tabIndex={0}>
+        {batchSummary && tab === 'pendentes' && (
+          <div
+            role={batchSummary.falhas.length > 0 ? 'alert' : 'status'}
+            style={{ backgroundColor: batchSummary.falhas.length > 0 ? Colors.errorLight : Colors.successLight, color: batchSummary.falhas.length > 0 ? Colors.error : Colors.success, borderRadius: Radius.md, padding: 12, marginBottom: Space.md, fontSize: Font.xs + 1, fontWeight: 600 }}
+          >
+            {batchSummary.aprovados} aprovados, {batchSummary.falhas.length} falharam
+            {batchSummary.falhas.length > 0 && <>: {batchSummary.falhas.join(', ')}</>}
+          </div>
+        )}
         {loadingTab ? (
           <><SkeletonCard /><SkeletonCard /></>
         ) : (
@@ -319,19 +350,21 @@ export default function AdminDashboard() {
                 ? <EmptyState title="Nenhum pendente" subtitle="Nenhum médico aguardando aprovação" />
                 : <>
                   <button
-                    disabled={actionId === '__crm__'}
+                    disabled={actionId === '__crm__' || crmCandidatosCount === 0}
+                    aria-disabled={actionId === '__crm__' || crmCandidatosCount === 0}
                     onClick={handleAutoAprovarCrmValidado}
-                    style={{ width: '100%', backgroundColor: Colors.info, borderRadius: Radius.md, padding: 14, border: 'none', color: '#fff', fontSize: 15, fontWeight: 800, cursor: actionId === '__crm__' ? 'not-allowed' : 'pointer', marginBottom: Space.sm, opacity: actionId === '__crm__' ? 0.6 : 1 }}
+                    title={crmCandidatosCount === 0 ? 'Nenhum médico pendente com CRM validado' : undefined}
+                    style={{ width: '100%', backgroundColor: Colors.info, borderRadius: Radius.md, padding: 14, border: 'none', color: '#fff', fontSize: 15, fontWeight: 800, cursor: actionId === '__crm__' || crmCandidatosCount === 0 ? 'not-allowed' : 'pointer', marginBottom: Space.sm, opacity: actionId === '__crm__' || crmCandidatosCount === 0 ? 0.6 : 1 }}
                   >
-                    {actionId === '__crm__' ? 'Processando...' : 'Autoaprovar CRM validado'}
+                    {actionId === '__crm__' ? 'Processando...' : crmCandidatosCount === 0 ? 'Autoaprovar CRM validado (nenhum elegível)' : `Autoaprovar CRM validado (${crmCandidatosCount})`}
                   </button>
                   {pendentes.length > 1 && (
                     <button
                       disabled={actionId === '__all__'}
                       onClick={handleAprovarTodos}
-                      style={{ width: '100%', backgroundColor: Colors.success, borderRadius: Radius.md, padding: 14, border: 'none', color: '#fff', fontSize: 15, fontWeight: 800, cursor: actionId === '__all__' ? 'not-allowed' : 'pointer', marginBottom: Space.md, opacity: actionId === '__all__' ? 0.6 : 1 }}
+                      style={{ width: '100%', backgroundColor: Colors.success, borderRadius: Radius.md, padding: 14, border: 'none', color: '#fff', fontSize: 15, fontWeight: 800, cursor: actionId === '__all__' ? 'not-allowed' : 'pointer', marginBottom: Space.md, opacity: actionId === '__all__' ? 0.6 : 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
                     >
-                      {actionId === '__all__' ? 'Aprovando...' : `✓ Aprovar Todos (${pendentes.length})`}
+                      {actionId === '__all__' ? 'Aprovando...' : <><Icon name="check-circle" size={18} color="#fff" /> Aprovar Todos ({pendentes.length})</>}
                     </button>
                   )}
                   {pendentes.map(m => (
@@ -341,7 +374,7 @@ export default function AdminDashboard() {
                       <div style={{ flex: 1, marginLeft: Space.md }}>
                         <div style={{ fontSize: Font.md, fontWeight: 700, color: Colors.textPrimary }}>{m.usuario?.nome ?? '—'}</div>
                         <div style={{ fontSize: Font.xs + 1, color: Colors.textSecondary, marginTop: 2 }}>{m.usuario?.email ?? '—'}</div>
-                        {m.cpf && <div style={{ fontSize: Font.xs + 1, color: Colors.textSecondary, marginTop: 2 }}>CPF: {m.cpf}</div>}
+                        {m.cpf && <div style={{ fontSize: Font.xs + 1, color: Colors.textSecondary, marginTop: 2 }}>CPF: {maskCpfPartial(m.cpf)}</div>}
                         {m.crm && <div style={{ fontSize: Font.xs + 1, color: Colors.admin, marginTop: 2, fontWeight: 700 }}>CRM: {m.crm}</div>}
                         {m.especialidades && m.especialidades.length > 0 && (
                           <div style={{ fontSize: Font.xs, color: Colors.textSecondary, marginTop: 2 }}>{m.especialidades.join(', ')}</div>
@@ -354,8 +387,8 @@ export default function AdminDashboard() {
                         <div style={{ flex: 1, textAlign: 'center', padding: 12 }}><div className="spinner--primary spinner" style={{ margin: '0 auto' }} /></div>
                       ) : (
                         <>
-                          <button onClick={() => handleAprovar(m.id)} style={{ flex: 1, backgroundColor: Colors.success, borderRadius: Radius.md, padding: 12, border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>✓ Aprovar</button>
-                          <button onClick={() => handleRejeitar(m.id)} style={{ flex: 1, backgroundColor: Colors.errorLight, borderRadius: Radius.md, padding: 12, border: 'none', color: Colors.error, fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>✕ Rejeitar</button>
+                          <button aria-label={`Aprovar médico ${m.usuario?.nome ?? m.id}`} onClick={() => handleAprovar(m.id)} style={{ flex: 1, backgroundColor: Colors.success, borderRadius: Radius.md, padding: 12, border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}><Icon name="check-circle" size={16} color="#fff" /> Aprovar</button>
+                          <button aria-label={`Rejeitar médico ${m.usuario?.nome ?? m.id}`} onClick={() => handleRejeitar(m.id)} style={{ flex: 1, backgroundColor: Colors.errorLight, borderRadius: Radius.md, padding: 12, border: 'none', color: Colors.error, fontSize: 14, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}><Icon name="x-circle" size={16} color={Colors.error} /> Rejeitar</button>
                         </>
                       )}
                     </div>
@@ -375,7 +408,7 @@ export default function AdminDashboard() {
                         <div style={{ fontSize: Font.sm, fontWeight: 700, color: Colors.textPrimary }}>{m.usuario?.nome ?? '—'}</div>
                         <div style={{ fontSize: Font.xs + 1, color: Colors.textSecondary, marginTop: 2 }}>{m.usuario?.email ?? '—'}</div>
                         {m.crm && <div style={{ fontSize: Font.xs, color: Colors.doctor, marginTop: 2, fontWeight: 600 }}>CRM: {m.crm}</div>}
-                        {m.cpf && <div style={{ fontSize: Font.xs, color: Colors.textMuted, marginTop: 2 }}>CPF: {m.cpf}</div>}
+                        {m.cpf && <div style={{ fontSize: Font.xs, color: Colors.textMuted, marginTop: 2 }}>CPF: {maskCpfPartial(m.cpf)}</div>}
                       </div>
                       <StatusBadge status={m.status} />
                     </div>
@@ -417,15 +450,16 @@ export default function AdminDashboard() {
                         <div style={{ fontSize: Font.sm, fontWeight: 700, color: Colors.textPrimary }}>{u.nome}</div>
                         <div style={{ fontSize: Font.xs + 1, color: Colors.textSecondary, marginTop: 2 }}>{u.email}</div>
                         <div style={{ fontSize: Font.xs, color: Colors.textMuted, marginTop: 2 }}>
-                          {u.tipo}{u.criadoEm ? ` · ${formatDate(u.criadoEm)}` : ''}
+                          {formatRoleLabel(u.tipo)}{u.criadoEm ? ` · ${formatDate(u.criadoEm)}` : ''}
                         </div>
                       </div>
                       {u.tipo !== 'ADMIN' && (
                         <button
                           disabled={actionId === u.id}
+                          aria-label={`Excluir usuário ${u.nome}`}
                           onClick={() => handleDeleteUsuario(u.id, u.nome)}
                           style={{ backgroundColor: Colors.errorLight, border: 'none', borderRadius: Radius.sm, padding: '6px 12px', color: Colors.error, fontSize: 12, fontWeight: 700, cursor: actionId === u.id ? 'not-allowed' : 'pointer', opacity: actionId === u.id ? 0.5 : 1 }}>
-                          {actionId === u.id ? '...' : 'Deletar'}
+                          {actionId === u.id ? 'Excluindo...' : 'Excluir'}
                         </button>
                       )}
                     </div>
@@ -434,6 +468,7 @@ export default function AdminDashboard() {
             )}
           </>
         )}
+        </div>
       </div>
     </div>
   );

@@ -4,6 +4,13 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import BookAppointment from './BookAppointment';
 import type { Medico, Consulta } from '../services/api';
+import { alertDialog } from '../utils/dialog';
+
+vi.mock('../utils/dialog', () => ({
+  alertDialog: vi.fn(),
+  confirmDialog: vi.fn(),
+  promptDialog: vi.fn(),
+}));
 
 type FetchMedicosFn = () => Promise<Medico[]>;
 type FetchDisponibilidadeFn = (medicoId: string | string[], data: string) => Promise<string[]>;
@@ -45,7 +52,7 @@ describe('BookAppointment — conflito de horário (400 "Horário já ocupado")'
     fetchDisponibilidadeMedicoMock.mockReset();
     createConsultaMock.mockReset();
     fetchMinhasConsultasMock.mockReset().mockResolvedValue([]);
-    vi.stubGlobal('alert', vi.fn());
+    (alertDialog as ReturnType<typeof vi.fn>).mockReset().mockResolvedValue(undefined);
   });
 
   it('mostra mensagem clara e recarrega os horários disponíveis, sem deixar o usuário reenviar o mesmo horário', async () => {
@@ -80,7 +87,7 @@ describe('BookAppointment — conflito de horário (400 "Horário já ocupado")'
     await user.click(confirmarBtn);
 
     // O backend rejeitou com 400 "Horário já ocupado": deve alertar o usuário...
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith(expect.stringContaining('Horário já ocupado')));
+    await waitFor(() => expect(alertDialog).toHaveBeenCalledWith(expect.stringContaining('Horário já ocupado')));
 
     // ...e recarregar a lista de horários (segunda chamada de disponibilidade).
     await waitFor(() => expect(fetchDisponibilidadeMedicoMock).toHaveBeenCalledTimes(2));
@@ -145,3 +152,45 @@ describe('BookAppointment — filtro de contas de médico de teste', () => {
   });
 });
 
+
+describe('BookAppointment — estado sem horários (item 2.4)', () => {
+  beforeEach(() => {
+    fetchMedicosMock.mockReset().mockResolvedValue([MEDICO]);
+    fetchDisponibilidadeMedicoMock.mockReset();
+    createConsultaMock.mockReset();
+    fetchMinhasConsultasMock.mockReset().mockResolvedValue([]);
+    (alertDialog as ReturnType<typeof vi.fn>).mockReset().mockResolvedValue(undefined);
+  });
+
+  async function selecionarMedicoEData() {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <BookAppointment />
+      </MemoryRouter>,
+    );
+    await user.click(await screen.findByTestId('medico-option-medico-1'));
+    const dateOptions = document.querySelectorAll('[data-testid^="data-option-"]');
+    await user.click(dateOptions[0] as HTMLElement);
+    return user;
+  }
+
+  it('lista vazia: mostra mensagem, nenhum botão de horário e confirmar desabilitado', async () => {
+    fetchDisponibilidadeMedicoMock.mockResolvedValue([]);
+    await selecionarMedicoEData();
+
+    expect(await screen.findByText('Sem horários disponíveis para esta data. Tente outro dia ou outro médico.')).toBeInTheDocument();
+    expect(document.querySelectorAll('[data-testid^="slot-option-"]').length).toBe(0);
+    expect(screen.getByTestId('confirmar-agendamento')).toBeDisabled();
+  });
+
+  it('lista com horários: renderiza apenas os botões dos horários e sem a mensagem de vazio', async () => {
+    fetchDisponibilidadeMedicoMock.mockResolvedValue([SLOT_OCUPADO, SLOT_LIVRE]);
+    await selecionarMedicoEData();
+
+    expect(await screen.findByTestId(`slot-option-${SLOT_OCUPADO}`)).toBeInTheDocument();
+    expect(screen.getByTestId(`slot-option-${SLOT_LIVRE}`)).toBeInTheDocument();
+    expect(document.querySelectorAll('[data-testid^="slot-option-"]').length).toBe(2);
+    expect(screen.queryByTestId('sem-horarios')).not.toBeInTheDocument();
+  });
+});

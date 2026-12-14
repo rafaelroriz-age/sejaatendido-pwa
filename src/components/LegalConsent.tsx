@@ -45,10 +45,10 @@ export default function LegalConsent({
     <div>
       <div style={{ backgroundColor: Colors.inputBg, border: `1px solid ${Colors.borderLight}`, borderRadius: Radius.lg, padding: Space.lg, marginBottom: Space.md }}>
         <p style={{ margin: 0, color: Colors.textSecondary, fontSize: Font.sm, lineHeight: '22px' }}>
-          Voce precisa aceitar os documentos legais para concluir seu cadastro.
+          Você precisa aceitar os documentos legais para concluir seu cadastro.
         </p>
         <p style={{ margin: `${Space.xs}px 0 0`, color: Colors.textMuted, fontSize: Font.xs + 1 }}>
-          Termos {termosVersao} e Politica {privacidadeVersao}
+          Termos {termosVersao} e Política {privacidadeVersao}
         </p>
       </div>
 
@@ -66,7 +66,7 @@ export default function LegalConsent({
         <label htmlFor="aceitou-termos" style={{ fontSize: Font.sm, color: Colors.textSecondary, lineHeight: '21px', cursor: loading ? 'not-allowed' : 'pointer' }}>
           Li e aceito os{' '}
           <Link to="/termos-de-uso" target="_blank" rel="noreferrer" style={{ color: Colors.primary, fontWeight: 700 }}>
-            Termos e Condicoes de Uso
+            Termos e Condições de Uso
           </Link>
           .
         </label>
@@ -96,7 +96,7 @@ export default function LegalConsent({
         <label htmlFor="aceitou-privacidade" style={{ fontSize: Font.sm, color: Colors.textSecondary, lineHeight: '21px', cursor: loading ? 'not-allowed' : 'pointer' }}>
           Li e aceito a{' '}
           <Link to="/politica-de-privacidade" target="_blank" rel="noreferrer" style={{ color: Colors.primary, fontWeight: 700 }}>
-            Politica de Privacidade
+            Política de Privacidade
           </Link>
           .
         </label>

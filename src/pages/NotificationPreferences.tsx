@@ -3,8 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import { getUser } from '../storage/localStorage';
 import { fetchPreferenciasNotificacao, fetchPerfil, registerPushToken, savePreferenciasNotificacao, testarNotificacaoWhatsapp } from '../services/api';
 import { handleApiError } from '../utils/errorHandler';
+import { maskPhone } from '../utils/phone';
 import Colors from '../theme/colors';
 import { Icon } from '../components/Icon';
+import { useVoltar } from '../hooks/useVoltar';
 
 interface Prefs {
   pushEnabled: boolean;
@@ -33,30 +35,34 @@ function base64ToUint8Array(base64String: string): Uint8Array {
   return outputArray;
 }
 
-function maskPhone(v: string): string {
-  const d = v.replace(/\D/g, '').slice(0, 11);
-  if (d.length <= 2) return d.length ? `(${d}` : '';
-  if (d.length <= 7) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
-  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
-}
+/** Resultado da etapa de push no salvamento; nunca bloqueia a gravação das preferências. */
+type PushOutcome = 'skipped' | 'granted' | 'denied' | 'error';
 
 function Toggle({ value, onChange, color }: { value: boolean; onChange: (v: boolean) => void; color?: string }) {
   const c = color || Colors.primary;
   return (
-    <div onClick={() => onChange(!value)} style={{
-      width: 48, height: 28, borderRadius: 14, cursor: 'pointer', position: 'relative',
-      backgroundColor: value ? c : Colors.border, transition: 'background 0.2s',
-    }}>
+    <button
+      type="button"
+      role="switch"
+      aria-checked={value}
+      onClick={() => onChange(!value)}
+      style={{
+        width: 48, height: 28, borderRadius: 14, cursor: 'pointer', position: 'relative',
+        backgroundColor: value ? c : Colors.border, transition: 'background 0.2s',
+        border: 'none', padding: 0, flexShrink: 0,
+      }}
+    >
       <div style={{
         width: 22, height: 22, borderRadius: 11, backgroundColor: '#fff', position: 'absolute', top: 3,
         left: value ? 23 : 3, transition: 'left 0.2s', boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
       }} />
-    </div>
+    </button>
   );
 }
 
 export default function NotificationPreferences() {
   const navigate = useNavigate();
+  const voltar = useVoltar();
   const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
   const [isPaciente, setIsPaciente] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -64,12 +70,20 @@ export default function NotificationPreferences() {
   const [hasChanges, setHasChanges] = useState(false);
   const [testingWhatsapp, setTestingWhatsapp] = useState(false);
   const [saveMsg, setSaveMsg] = useState('');
+  const [saveLocalOnly, setSaveLocalOnly] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [whatsappTestMsg, setWhatsappTestMsg] = useState('');
   const [whatsappTestError, setWhatsappTestError] = useState('');
   const [pushWebNote, setPushWebNote] = useState('');
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => { loadData(); }, []);
+
+  function retryLoad() {
+    setLoading(true);
+    setLoadError('');
+    void loadData();
+  }
 
   async function loadData() {
     try {
@@ -85,12 +99,14 @@ export default function NotificationPreferences() {
         setPrefs({
           ...DEFAULT_PREFS,
           ...savedPrefs,
-          whatsappNumber: savedPrefs.whatsappNumber || (phoneFromProfile ? `(${phoneFromProfile.slice(0,2)}) ${phoneFromProfile.slice(2,7)}-${phoneFromProfile.slice(7)}` : ''),
+          whatsappNumber: savedPrefs.whatsappNumber || maskPhone(phoneFromProfile),
         });
       } else if (phoneFromProfile) {
-        setPrefs(prev => ({ ...prev, whatsappNumber: `(${phoneFromProfile.slice(0,2)}) ${phoneFromProfile.slice(2,7)}-${phoneFromProfile.slice(7)}` }));
+        setPrefs(prev => ({ ...prev, whatsappNumber: maskPhone(phoneFromProfile) }));
       }
-    } catch {} finally { setLoading(false); }
+    } catch (error) {
+      setLoadError(handleApiError(error));
+    } finally { setLoading(false); }
   }
 
   function updatePref<K extends keyof Prefs>(key: K, value: Prefs[K]) {
@@ -105,15 +121,33 @@ export default function NotificationPreferences() {
     }
     setSaving(true);
     setSaveMsg('');
+    setSaveLocalOnly(false);
     setSaveError('');
     try {
+      // Push é um passo à parte: negar a permissão (ou falhar o service worker)
+      // não pode impedir a gravação das demais preferências.
+      let pushOutcome: PushOutcome = 'skipped';
       if (prefs.pushEnabled) {
-        await ensurePushSubscription();
+        try {
+          pushOutcome = await ensurePushSubscription();
+        } catch {
+          pushOutcome = 'error';
+          setPushWebNote('Não foi possível ativar o push neste navegador. As demais preferências foram salvas.');
+        }
       }
-      await savePreferenciasNotificacao(prefs);
+      const resultado = await savePreferenciasNotificacao(prefs);
+      // undefined (mocks/legado) conta como persistido; só `false` explícito avisa.
+      const soLocal = resultado?.persistidoNoServidor === false;
       setHasChanges(false);
-      setSaveMsg('Preferências de notificação salvas!');
-      setTimeout(() => setSaveMsg(''), 3000);
+      if (pushOutcome === 'denied') {
+        setSaveMsg('Preferências salvas, mas a permissão de notificação do navegador foi negada.');
+      } else if (soLocal) {
+        setSaveMsg('Preferências salvas apenas neste dispositivo: o servidor ainda não está disponível para guardá-las.');
+        setSaveLocalOnly(true);
+      } else {
+        setSaveMsg('Preferências de notificação salvas!');
+      }
+      setTimeout(() => { setSaveMsg(''); setSaveLocalOnly(false); }, soLocal ? 6000 : 3000);
     } catch (err: unknown) {
       const msg = (err as Error)?.message ?? '';
       setSaveError(msg || 'Não foi possível salvar as preferências.');
@@ -139,29 +173,30 @@ export default function NotificationPreferences() {
       setWhatsappTestMsg(result.mensagem ?? `Mensagem de teste enviada para o telefone do perfil ${maskPhone(profilePhone)}.`);
       setTimeout(() => setWhatsappTestMsg(''), 4000);
     } catch (error) {
-      setWhatsappTestError(`Não foi possível enviar a mensagem de teste. ${handleApiError(error)}. Verifique sessão ativa, formato do número e integração SALVY no backend.`);
+      setWhatsappTestError(`Não foi possível enviar a mensagem de teste. ${handleApiError(error)}. Verifique se a sessão está ativa e se o número está no formato correto; se persistir, tente novamente mais tarde ou fale com o suporte (contato@sejaatendido.api.br).`);
     } finally {
       setTestingWhatsapp(false);
     }
   }
 
-  async function ensurePushSubscription() {
+  async function ensurePushSubscription(): Promise<PushOutcome> {
     if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
       // Browser doesn't support push — silently skip, don't block save
       setPushWebNote('Notificações push não são suportadas neste navegador. Instale o app no celular para recebê-las.');
-      return;
+      return 'skipped';
     }
 
     const permission = await Notification.requestPermission();
     if (permission !== 'granted') {
-      throw new Error('Permissão de notificação negada. Habilite nas configurações do navegador.');
+      setPushWebNote('Permissão de notificação negada. Habilite nas configurações do navegador para receber alertas.');
+      return 'denied';
     }
 
     const vapidKey = import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined;
     if (!vapidKey) {
       // VAPID key not configured — push won't be delivered, but don't fail the save
       setPushWebNote('Chave VAPID não configurada. Push web requer configuração de servidor.');
-      return;
+      return 'skipped';
     }
 
     const swUrl = `${import.meta.env.BASE_URL}sw.js`;
@@ -188,6 +223,7 @@ export default function NotificationPreferences() {
       // Keep preference save non-blocking when backend push contract differs.
       setPushWebNote('Push web assinado no navegador, mas o backend não confirmou o registro do token.');
     }
+    return 'granted';
   }
 
   const inputStyle: React.CSSProperties = { width: '100%', backgroundColor: Colors.inputBg, borderRadius: 14, padding: 16, fontSize: 16, border: `1px solid ${Colors.border}`, color: Colors.textPrimary, outline: 'none', boxSizing: 'border-box' };
@@ -195,7 +231,7 @@ export default function NotificationPreferences() {
   if (loading) {
     return (
       <div style={{ minHeight: '100vh', backgroundColor: Colors.bg, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
-        <div className="spinner" />
+        <div role="status" aria-label="Carregando" className="spinner spinner--primary" />
       </div>
     );
   }
@@ -205,12 +241,29 @@ export default function NotificationPreferences() {
   return (
     <div style={{ minHeight: '100vh', backgroundColor: Colors.bg }}>
       <div style={{ backgroundColor: Colors.primary, padding: '28px 16px 16px', borderRadius: '0 0 20px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <button onClick={() => navigate(-1)} style={{ color: '#fff', fontSize: 15, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}>← Voltar</button>
+        <button onClick={voltar} style={{ justifySelf: 'start', color: '#fff', fontSize: 15, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}>← Voltar</button>
         <span style={{ color: '#fff', fontSize: 18, fontWeight: 800, letterSpacing: -0.3 }}>Notificações</span>
-        <div style={{ width: 50 }} />
       </div>
 
       <div style={{ padding: 20, overflowY: 'auto' }}>
+        {/* Falha na carga: não mostramos o formulário com valores padrão (salvar sobrescreveria
+            as preferências reais). Exibimos o erro e permitimos tentar de novo. */}
+        {loadError && (
+          <div style={{ backgroundColor: Colors.errorLight, border: `1px solid ${Colors.error}`, borderRadius: 12, padding: '12px 16px', marginBottom: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+            <span style={{ fontSize: 13, color: Colors.error, fontWeight: 600 }} role="alert">
+              Não foi possível carregar suas preferências. {loadError}
+            </span>
+            <button
+              type="button"
+              onClick={retryLoad}
+              style={{ color: Colors.primary, fontSize: 13, fontWeight: 700, background: 'none', border: 'none', cursor: 'pointer', whiteSpace: 'nowrap' }}
+            >
+              Tentar novamente
+            </button>
+          </div>
+        )}
+
+        {!loadError && (<>
         {/* Como receber */}
         <div style={{ backgroundColor: Colors.card, borderRadius: 20, padding: 20, marginBottom: 16, boxShadow: '0 4px 12px rgba(0,0,0,0.06)' }}>
           <span style={{ fontSize: 17, fontWeight: 800, color: Colors.textPrimary, letterSpacing: -0.3, display: 'block' }}>Como receber</span>
@@ -307,7 +360,7 @@ export default function NotificationPreferences() {
         </div>
 
         {/* Save */}
-        <button onClick={handleSave} disabled={saving || !hasChanges} style={{
+        <button type="button" onClick={handleSave} disabled={saving || !hasChanges} style={{
           width: '100%', backgroundColor: Colors.primary, borderRadius: 14, padding: 16, border: 'none',
           cursor: (saving || !hasChanges) ? 'not-allowed' : 'pointer',
           opacity: (saving || !hasChanges) ? 0.5 : 1,
@@ -317,8 +370,10 @@ export default function NotificationPreferences() {
           {saving ? <div className="spinner" /> : <span style={{ color: '#fff', fontSize: 16, fontWeight: 700 }}>{hasChanges ? 'Salvar Preferências' : 'Sem alterações'}</span>}
         </button>
 
+        </>)}
+
         {saveMsg && (
-          <p style={{ fontSize: 14, color: Colors.success, fontWeight: 700, textAlign: 'center', marginTop: 12 }}>{saveMsg}</p>
+          <p role="status" data-testid="save-status" style={{ fontSize: 14, color: saveLocalOnly ? Colors.warning : Colors.success, fontWeight: 700, textAlign: 'center', marginTop: 12 }}>{saveMsg}</p>
         )}
         {saveError && (
           <p style={{ fontSize: 14, color: Colors.error, textAlign: 'center', marginTop: 12 }} role="alert">{saveError}</p>

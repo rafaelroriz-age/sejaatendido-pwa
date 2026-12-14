@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { loginRequest, loginCpfRequest } from '../services/api';
 import { saveAuthSession } from '../storage/localStorage';
 import { showErrorAlert } from '../utils/errorHandler';
-import Colors, { Font, Space, Radius } from '../theme/colors';
+import Colors, { Font, Space, Radius, Shadows } from '../theme/colors';
 import axios from 'axios';
 
 const LOGO_URL = `${import.meta.env.BASE_URL}logo-oficial.png`;
@@ -102,8 +102,12 @@ export default function LoginScreen() {
         id: usuario.id,
         nome: usuario.nome,
         email: usuario.email,
+        cpf: usuario.cpf,
         telefone: usuario.telefone,
         tipo: usuario.tipo,
+        crmCartaoValidado: usuario.crmCartaoValidado,
+        crmNumero: usuario.crmNumero,
+        crmUf: usuario.crmUf,
       };
       await saveAuthSession(accessToken, user, refreshToken);
       navigateByRole(usuario.tipo);
@@ -118,7 +122,9 @@ export default function LoginScreen() {
     }
   }
 
-  function handleSubmit() {
+  function handleSubmit(e?: React.FormEvent) {
+    e?.preventDefault();
+    if (loading) return;
     if (mode === 'medico') handleLoginMedico();
     else handleLoginPaciente();
   }
@@ -126,7 +132,7 @@ export default function LoginScreen() {
   const inputStyle: React.CSSProperties = {
     width: '100%', padding: Space.lg, fontSize: Font.md,
     color: Colors.textPrimary, backgroundColor: 'transparent',
-    border: 'none', outline: 'none',
+    border: 'none',
   };
 
   return (
@@ -142,10 +148,24 @@ export default function LoginScreen() {
         </div>
 
         {/* Mode toggle */}
-        <div style={{ display: 'flex', gap: 8, marginBottom: 20 }}>
+        <p id="login-mode-label" style={{ fontSize: Font.sm, fontWeight: 700, color: Colors.textSecondary, marginBottom: Space.sm }}>Entrar como</p>
+        <div role="tablist" aria-labelledby="login-mode-label" style={{ display: 'flex', gap: 8, marginBottom: 20 }}>
           {(['paciente', 'medico'] as const).map(m => (
             <button
               key={m}
+              type="button"
+              role="tab"
+              id={`login-tab-${m}`}
+              aria-selected={mode === m}
+              aria-controls="login-panel"
+              tabIndex={mode === m ? 0 : -1}
+              onKeyDown={e => {
+                if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                  const next = m === 'paciente' ? 'medico' : 'paciente';
+                  setMode(next); setErrorMsg('');
+                  document.getElementById(`login-tab-${next}`)?.focus();
+                }
+              }}
               onClick={() => { setMode(m); setErrorMsg(''); }}
               style={{
                 flex: 1, padding: '12px 8px', borderRadius: Radius.md,
@@ -155,17 +175,17 @@ export default function LoginScreen() {
                 fontWeight: 700, fontSize: Font.sm, cursor: 'pointer',
               }}
             >
-              {m === 'paciente' ? 'Paciente / Admin' : 'Médico (CPF)'}
+              {m === 'paciente' ? 'Paciente (email)' : 'Médico (CPF)'}
             </button>
           ))}
         </div>
 
-        <div style={{
+        <form id="login-panel" role="tabpanel" aria-labelledby={`login-tab-${mode}`} onSubmit={handleSubmit} noValidate style={{
           backgroundColor: Colors.card, borderRadius: Radius.xl, padding: Space.xl,
           boxShadow: '0 8px 24px rgba(0,0,0,0.08)',
         }}>
           {mode === 'medico' ? (
-            <div style={{
+            <div className="focus-ring-wrap" style={{
               backgroundColor: Colors.inputBg, borderRadius: Radius.md,
               marginBottom: Space.md + 2, border: `1px solid ${Colors.border}`,
             }}>
@@ -178,12 +198,11 @@ export default function LoginScreen() {
                 disabled={loading}
                 autoComplete="username"
                 aria-label="CPF"
-                onKeyDown={e => e.key === 'Enter' && handleSubmit()}
                 style={inputStyle}
               />
             </div>
           ) : (
-            <div style={{
+            <div className="focus-ring-wrap" style={{
               backgroundColor: Colors.inputBg, borderRadius: Radius.md,
               marginBottom: Space.md + 2, border: `1px solid ${Colors.border}`,
             }}>
@@ -195,13 +214,12 @@ export default function LoginScreen() {
                 disabled={loading}
                 autoComplete="email"
                 aria-label="Email"
-                onKeyDown={e => e.key === 'Enter' && handleSubmit()}
                 style={inputStyle}
               />
             </div>
           )}
 
-          <div style={{
+          <div className="focus-ring-wrap" style={{
             backgroundColor: Colors.inputBg, borderRadius: Radius.md,
             marginBottom: Space.md + 2, border: `1px solid ${Colors.border}`,
           }}>
@@ -213,13 +231,12 @@ export default function LoginScreen() {
               disabled={loading}
               autoComplete="current-password"
               aria-label="Senha"
-              onKeyDown={e => e.key === 'Enter' && handleSubmit()}
               style={inputStyle}
             />
           </div>
 
           {errorMsg && (
-            <div style={{
+            <div role="alert" style={{
               backgroundColor: Colors.errorLight, borderRadius: Radius.md,
               padding: `${Space.sm}px ${Space.md}px`, marginBottom: Space.md,
               border: `1px solid ${Colors.error}30`,
@@ -229,14 +246,14 @@ export default function LoginScreen() {
           )}
 
           <button
-            onClick={handleSubmit}
+            type="submit"
             disabled={loading}
             style={{
               width: '100%', backgroundColor: Colors.primary, borderRadius: Radius.md,
               padding: Space.lg, border: 'none', cursor: loading ? 'not-allowed' : 'pointer',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
               marginTop: Space.sm, opacity: loading ? 0.6 : 1,
-              boxShadow: '0 6px 12px rgba(255, 51, 102, 0.35)',
+              boxShadow: Shadows.primaryGlow,
             }}
           >
             {loading
@@ -246,24 +263,26 @@ export default function LoginScreen() {
           </button>
 
           <div style={{ textAlign: 'right', marginTop: 8, marginBottom: 8 }}>
-            <span
+            <button
+              type="button"
               onClick={() => navigate('/esqueci-senha')}
-              style={{ color: Colors.primary, fontWeight: 600, cursor: 'pointer', fontSize: Font.sm }}
+              style={{ color: Colors.primary, fontWeight: 600, cursor: 'pointer', fontSize: Font.sm, background: 'none', border: 'none' }}
             >
               Esqueceu sua senha?
-            </span>
+            </button>
           </div>
-        </div>
+        </form>
 
         <div style={{ textAlign: 'center', marginTop: Space.xl }}>
           <span style={{ fontSize: Font.sm - 1, color: Colors.textSecondary }}>
             Não tem conta?{' '}
-            <span
+            <button
+              type="button"
               onClick={() => navigate('/signup')}
-              style={{ color: Colors.primary, fontWeight: 700, cursor: 'pointer' }}
+              style={{ color: Colors.primary, fontWeight: 700, cursor: 'pointer', background: 'none', border: 'none', fontSize: Font.sm - 1 }}
             >
               Cadastre-se
-            </span>
+            </button>
           </span>
         </div>
       </div>

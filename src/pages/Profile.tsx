@@ -1,16 +1,23 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getUser, clearAuthSession, saveUser, User } from '../storage/localStorage';
+import { formatRoleLabel } from '../utils/labels';
+import { maskPhone } from '../utils/phone';
+import { getUser, saveUser, User } from '../storage/localStorage';
+import { performLogout } from '../utils/logout';
 import { fetchMedicoPerfil, savePerfil, updateMedicoPerfil, changePasswordRequest } from '../services/api';
 import { handleApiError } from '../utils/errorHandler';
+import { validatePassword } from '../utils/password';
+import { confirmDialog } from '../utils/dialog';
 import Colors, { Font, Space, Radius } from '../theme/colors';
 import Avatar from '../components/Avatar';
 import Card from '../components/Card';
 import { Icon } from '../components/Icon';
 import BalanceCard from '../components/BalanceCard';
+import { useVoltar } from '../hooks/useVoltar';
 
 const MIN_VALOR_CONSULTA_CENTAVOS = 3000; // R$ 30,00
 const MAX_VALOR_CONSULTA_CENTAVOS = 150000; // R$ 1.500,00
+
 
 function formatCentavosToBrlInput(value?: number): string {
   if (typeof value !== 'number' || Number.isNaN(value) || value <= 0) return '';
@@ -27,6 +34,7 @@ function parseBrlInputToCentavos(value: string): number | null {
 
 export default function Profile() {
   const navigate = useNavigate();
+  const voltar = useVoltar();
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
@@ -63,7 +71,7 @@ export default function Profile() {
         if (u) {
           setNome(u.nome);
           setEmail(u.email);
-          setTelefone(u.telefone ?? '');
+          setTelefone(maskPhone(u.telefone ?? ''));
           if (u.cpf) setCpf(applyCpfMask(u.cpf));
 
           if (u.tipo === 'MEDICO') {
@@ -95,7 +103,7 @@ export default function Profile() {
     if (user?.tipo === 'MEDICO') {
       const parsed = parseBrlInputToCentavos(valorConsultaInput);
       if (parsed === null) {
-        setSaveError('Informe um valor de consulta valido. Exemplo: 150,00');
+        setSaveError('Informe um valor de consulta válido. Exemplo: 150,00');
         return;
       }
       if (parsed < MIN_VALOR_CONSULTA_CENTAVOS || parsed > MAX_VALOR_CONSULTA_CENTAVOS) {
@@ -107,7 +115,7 @@ export default function Profile() {
 
     setSaving(true);
     try {
-      const updated = await savePerfil({ nome: nome.trim(), cpf: user?.tipo === 'PACIENTE' ? cpf.replace(/\D/g, '') || undefined : undefined, telefone: telefone.trim() || undefined });
+      const updated = await savePerfil({ nome: nome.trim(), cpf: user?.tipo === 'PACIENTE' ? cpf.replace(/\D/g, '') || undefined : undefined, telefone: telefone.replace(/\D/g, '') || undefined });
       if (user?.tipo === 'MEDICO' && valorConsultaCentavos !== undefined) {
         await updateMedicoPerfil({ valorConsulta: valorConsultaCentavos });
       }
@@ -126,11 +134,11 @@ export default function Profile() {
       setUser(updatedUser);
       setNome(updated.nome);
       setEmail(updated.email);
-      setTelefone(updatedUser.telefone ?? '');
+      setTelefone(maskPhone(updatedUser.telefone ?? ''));
       setCpf(updatedUser.cpf ? applyCpfMask(updatedUser.cpf) : '');
       setEditing(false);
       setSaveMsg(user?.tipo === 'MEDICO' ? 'Perfil e valor da consulta atualizados com sucesso!' : 'Perfil atualizado com sucesso!');
-      setTimeout(() => setSaveMsg(''), 3000);;
+      setTimeout(() => setSaveMsg(''), 3000);
     } catch (error) {
       setSaveError(handleApiError(error));
     } finally {
@@ -143,7 +151,8 @@ export default function Profile() {
     setPasswordError('');
     if (!senhaAtual) { setPasswordError('Informe a senha atual.'); return; }
     if (!novaSenha) { setPasswordError('Informe a nova senha.'); return; }
-    if (novaSenha.length < 8) { setPasswordError('A nova senha deve ter pelo menos 8 caracteres.'); return; }
+    const pwdError = validatePassword(novaSenha);
+    if (pwdError) { setPasswordError(`${pwdError}.`); return; }
     if (novaSenha !== confirmaNovaSenha) { setPasswordError('As senhas não coincidem.'); return; }
     setSavingPassword(true);
     try {
@@ -162,8 +171,9 @@ export default function Profile() {
   }
 
   async function handleLogout() {
-    if (!window.confirm('Tem certeza que deseja sair?')) return;
-    await clearAuthSession();
+    const confirmed = await confirmDialog('Tem certeza que deseja sair?', 'Sair da conta');
+    if (!confirmed) return;
+    await performLogout();
     navigate('/login', { replace: true });
   }
 
@@ -171,6 +181,9 @@ export default function Profile() {
 
   const inputStyle: React.CSSProperties = { width: '100%', backgroundColor: Colors.inputBg, borderRadius: Radius.md, padding: Space.lg, fontSize: Font.md, border: `1px solid ${Colors.border}`, color: Colors.textPrimary, outline: 'none' };
   const labelStyle: React.CSSProperties = { fontSize: 13, fontWeight: 700, color: Colors.textSecondary, marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.5, display: 'block' };
+  const inertRowStyle: React.CSSProperties = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 0', cursor: 'default' };
+  const soonBadgeStyle: React.CSSProperties = { fontSize: Font.xs, backgroundColor: Colors.borderLight, color: Colors.textMuted, padding: '3px 8px', borderRadius: Radius.full, fontWeight: 600 };
+  const rowButtonStyle: React.CSSProperties = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 0', width: '100%', background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit' };
 
   return (
     <div style={{ minHeight: '100vh', backgroundColor: Colors.bg }}>
@@ -179,16 +192,16 @@ export default function Profile() {
         padding: '28px 16px 16px', borderRadius: `0 0 ${Radius.xl}px ${Radius.xl}px`,
         display: 'flex', justifyContent: 'space-between', alignItems: 'center',
       }}>
-        <button onClick={() => navigate(-1)} style={{ color: '#fff', fontSize: Font.sm, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}>← Voltar</button>
+        <button onClick={voltar} style={{ color: '#fff', fontSize: Font.sm, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}>← Voltar</button>
         <span style={{ color: '#fff', fontSize: Font.lg - 2, fontWeight: 800 }}>Meu Perfil</span>
         <button onClick={() => setEditing(!editing)} style={{ color: '#fff', fontSize: Font.sm, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}>{editing ? 'Cancelar' : 'Editar'}</button>
       </div>
 
       <div style={{ padding: 20 }}>
         <div style={{ textAlign: 'center', marginBottom: Space.xl, marginTop: Space.sm }}>
-          <Avatar name={nome || 'U'} size={96} color={Colors.primary} online style={{ margin: '0 auto' }} />
+          <Avatar name={nome || 'U'} size={96} color={Colors.primary} style={{ margin: '0 auto' }} />
           <div style={{ fontSize: Font.xl, fontWeight: 800, color: Colors.textPrimary, marginTop: Space.md, marginBottom: Space.sm }}>{nome}</div>
-          <span style={{ backgroundColor: Colors.accent, padding: '6px 18px', borderRadius: Radius.full, color: Colors.primary, fontWeight: 700, fontSize: Font.xs + 1, textTransform: 'capitalize' }}>{user?.tipo || 'Usuário'}</span>
+          <span style={{ backgroundColor: Colors.accent, padding: '6px 18px', borderRadius: Radius.full, color: Colors.primary, fontWeight: 700, fontSize: Font.xs + 1 }}>{formatRoleLabel(user?.tipo) || 'Usuário'}</span>
         </div>
 
         {user?.tipo === 'MEDICO' && <BalanceCard onClick={() => navigate('/earnings')} />}
@@ -196,22 +209,23 @@ export default function Profile() {
         <Card style={{ marginBottom: Space.lg }}>
           <h4 style={{ fontSize: Font.md + 1, fontWeight: 800, color: Colors.textPrimary, marginBottom: Space.lg }}>Informações Pessoais</h4>
           <div style={{ marginBottom: 16 }}>
-            <label style={labelStyle}>Nome completo</label>
-            <input value={nome} onChange={e => setNome(e.target.value)} disabled={!editing} style={{ ...inputStyle, color: editing ? Colors.textPrimary : Colors.textSecondary }} />
+            <label htmlFor="perfil-nome" style={labelStyle}>Nome completo</label>
+            <input id="perfil-nome" value={nome} onChange={e => setNome(e.target.value)} disabled={!editing} style={{ ...inputStyle, color: editing ? Colors.textPrimary : Colors.textSecondary }} />
           </div>
           <div style={{ marginBottom: 16 }}>
-            <label style={labelStyle}>Email</label>
-            <input value={email} disabled style={{ ...inputStyle, color: Colors.textSecondary }} />
-            <span style={{ fontSize: 12, color: Colors.textMuted, marginTop: 6, display: 'block' }}>O email não pode ser alterado</span>
+            <label htmlFor="perfil-email" style={labelStyle}>E-mail</label>
+            <input id="perfil-email" value={email} disabled style={{ ...inputStyle, color: Colors.textSecondary }} />
+            <span style={{ fontSize: 12, color: Colors.textMuted, marginTop: 6, display: 'block' }}>O e-mail não pode ser alterado</span>
           </div>
           <div style={{ marginBottom: 16 }}>
-            <label style={labelStyle}>Telefone</label>
-            <input value={telefone} onChange={e => setTelefone(e.target.value)} disabled={!editing} placeholder="(00) 00000-0000" style={{ ...inputStyle, color: editing ? Colors.textPrimary : Colors.textSecondary }} />
+            <label htmlFor="perfil-telefone" style={labelStyle}>Telefone</label>
+            <input id="perfil-telefone" value={telefone} onChange={e => setTelefone(maskPhone(e.target.value))} disabled={!editing} placeholder="(00) 00000-0000" inputMode="tel" style={{ ...inputStyle, color: editing ? Colors.textPrimary : Colors.textSecondary }} />
           </div>
           {user?.tipo === 'PACIENTE' && (
             <div style={{ marginBottom: 16 }}>
-              <label style={labelStyle}>CPF</label>
+              <label htmlFor="perfil-cpf" style={labelStyle}>CPF</label>
               <input
+                id="perfil-cpf"
                 value={cpf}
                 onChange={e => setCpf(applyCpfMask(e.target.value))}
                 disabled={!editing}
@@ -225,8 +239,9 @@ export default function Profile() {
           )}
           {user?.tipo === 'MEDICO' && (
             <div style={{ marginBottom: 16 }}>
-              <label style={labelStyle}>Valor da consulta (R$)</label>
+              <label htmlFor="perfil-valor-consulta" style={labelStyle}>Valor da consulta (R$)</label>
               <input
+                id="perfil-valor-consulta"
                 value={valorConsultaInput}
                 onChange={e => setValorConsultaInput(e.target.value)}
                 disabled={!editing}
@@ -235,7 +250,7 @@ export default function Profile() {
                 style={{ ...inputStyle, color: editing ? Colors.textPrimary : Colors.textSecondary }}
               />
               <span style={{ fontSize: 12, color: Colors.textMuted, marginTop: 6, display: 'block' }}>
-                Esse valor sera usado no agendamento e no pagamento das consultas.
+                Esse valor será usado no agendamento e no pagamento das consultas.
               </span>
               <span style={{ fontSize: 12, color: Colors.textMuted, marginTop: 4, display: 'block' }}>
                 Faixa permitida: R$ 30,00 a R$ 1.500,00.
@@ -253,7 +268,8 @@ export default function Profile() {
           <h4 style={{ fontSize: Font.md + 1, fontWeight: 800, color: Colors.textPrimary, marginBottom: Space.lg }}>Segurança</h4>
 
           {/* Alterar Senha */}
-          <div
+          <button
+            type="button"
             onClick={() => {
               setChangingPassword(p => !p);
               setPasswordMsg('');
@@ -262,11 +278,11 @@ export default function Profile() {
               setNovaSenha('');
               setConfirmaNovaSenha('');
             }}
-            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 0', borderBottom: changingPassword ? 'none' : `1px solid ${Colors.borderLight}`, cursor: 'pointer' }}
+            style={{ ...rowButtonStyle, borderBottom: changingPassword ? 'none' : `1px solid ${Colors.borderLight}` }}
           >
             <span style={{ fontSize: 15, color: Colors.textPrimary, fontWeight: 500 }}>Alterar Senha</span>
             <span style={{ fontSize: 18, color: Colors.textMuted, transition: 'transform 0.2s', display: 'inline-block', transform: changingPassword ? 'rotate(90deg)' : 'none' }}>›</span>
-          </div>
+          </button>
 
           {changingPassword && (
             <div style={{ paddingBottom: 16, borderBottom: `1px solid ${Colors.borderLight}` }}>
@@ -324,16 +340,17 @@ export default function Profile() {
           {/* 2FA - placeholder */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 0' }}>
             <span style={{ fontSize: 15, color: Colors.textSecondary, fontWeight: 500 }}>Autenticação em 2 Fatores</span>
-            <span style={{ fontSize: 11, backgroundColor: Colors.borderLight, color: Colors.textMuted, padding: '3px 8px', borderRadius: Radius.full, fontWeight: 600 }}>Em breve</span>
+            <span style={{ fontSize: Font.xs, backgroundColor: Colors.borderLight, color: Colors.textMuted, padding: '3px 8px', borderRadius: Radius.full, fontWeight: 600 }}>Em breve</span>
           </div>
         </Card>
 
         {user?.tipo === 'MEDICO' && (
           <Card style={{ marginBottom: Space.lg }}>
             <h4 style={{ fontSize: Font.md + 1, fontWeight: 800, color: Colors.textPrimary, marginBottom: Space.lg }}>Carteirinha CRM</h4>
-            <div
+            <button
+              type="button"
               onClick={() => navigate('/crm-validation')}
-              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 0', cursor: 'pointer' }}
+              style={rowButtonStyle}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                 <div style={{
@@ -357,48 +374,49 @@ export default function Profile() {
                 </div>
               </div>
               <span style={{ fontSize: 22, color: Colors.textMuted }}>›</span>
-            </div>
+            </button>
           </Card>
         )}
 
         {user?.tipo === 'MEDICO' && (
           <Card style={{ marginBottom: Space.lg }}>
             <h4 style={{ fontSize: Font.md + 1, fontWeight: 800, color: Colors.textPrimary, marginBottom: Space.lg }}>Financeiro</h4>
-            <div onClick={() => navigate('/earnings')} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 0', borderBottom: `1px solid ${Colors.borderLight}`, cursor: 'pointer' }}>
+            <button type="button" onClick={() => navigate('/earnings')} style={{ ...rowButtonStyle, borderBottom: `1px solid ${Colors.borderLight}` }}>
               <span style={{ fontSize: 15, color: Colors.textPrimary, fontWeight: 500 }}>Meus Ganhos</span>
               <span style={{ fontSize: 22, color: Colors.textMuted }}>›</span>
-            </div>
-            <div onClick={() => navigate('/bank-details')} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 0', cursor: 'pointer' }}>
+            </button>
+            <button type="button" onClick={() => navigate('/bank-details')} style={rowButtonStyle}>
               <span style={{ fontSize: 15, color: Colors.textPrimary, fontWeight: 500 }}>Dados para Recebimento</span>
               <span style={{ fontSize: 22, color: Colors.textMuted }}>›</span>
-            </div>
+            </button>
           </Card>
         )}
 
         {user?.tipo === 'PACIENTE' && (
           <Card style={{ marginBottom: Space.lg }}>
             <h4 style={{ fontSize: Font.md + 1, fontWeight: 800, color: Colors.textPrimary, marginBottom: Space.lg }}>Pagamentos</h4>
-            <div onClick={() => navigate('/bank-details')} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 0', cursor: 'pointer' }}>
+            <button type="button" onClick={() => navigate('/bank-details')} style={rowButtonStyle}>
               <span style={{ fontSize: 15, color: Colors.textPrimary, fontWeight: 500 }}>Métodos de pagamento</span>
               <span style={{ fontSize: 22, color: Colors.textMuted }}>›</span>
-            </div>
+            </button>
           </Card>
         )}
 
         <Card style={{ marginBottom: Space.lg }}>
           <h4 style={{ fontSize: Font.md + 1, fontWeight: 800, color: Colors.textPrimary, marginBottom: Space.lg }}>Preferências</h4>
-          {[
-            { l: 'Notificações', path: '/notifications' },
-            { l: 'Tema do App' },
-            { l: 'Idioma' },
-          ].map((item, i) => (
-            <div key={item.l} onClick={() => item.path && navigate(item.path)}
-              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 0', borderBottom: i < 2 ? `1px solid ${Colors.borderLight}` : 'none', cursor: item.path ? 'pointer' : 'default' }}
-            >
-              <span style={{ fontSize: 15, color: Colors.textPrimary, fontWeight: 500 }}>{item.l}</span>
-              <span style={{ fontSize: 22, color: Colors.textMuted }}>›</span>
-            </div>
-          ))}
+          <button type="button" onClick={() => navigate('/notifications')} style={{ ...rowButtonStyle, borderBottom: `1px solid ${Colors.borderLight}` }}>
+            <span style={{ fontSize: 15, color: Colors.textPrimary, fontWeight: 500 }}>Notificações</span>
+            <span style={{ fontSize: 22, color: Colors.textMuted }}>›</span>
+          </button>
+          {/* Itens ainda não implementados: texto desabilitado, sem chevron, sem cursor de clique. */}
+          <div data-testid="pref-tema" aria-disabled="true" style={{ ...inertRowStyle, borderBottom: `1px solid ${Colors.borderLight}` }}>
+            <span style={{ fontSize: 15, color: Colors.textSecondary, fontWeight: 500 }}>Tema do App</span>
+            <span style={soonBadgeStyle}>Em breve</span>
+          </div>
+          <div data-testid="pref-idioma" aria-disabled="true" style={inertRowStyle}>
+            <span style={{ fontSize: 15, color: Colors.textSecondary, fontWeight: 500 }}>Idioma</span>
+            <span style={soonBadgeStyle}>Em breve</span>
+          </div>
         </Card>
 
         <button onClick={handleLogout} style={{
