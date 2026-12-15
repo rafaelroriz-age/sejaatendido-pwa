@@ -12,9 +12,9 @@ type BadgeVariant = 'agendada' | 'confirmada' | 'cancelada' | 'concluida' | 'pen
 
 const CONFIG: Record<BadgeVariant, { bg: string; text: string; label: string }> = {
   agendada:   { bg: Colors.infoLight,    text: Colors.info,    label: 'Agendada' },
-  confirmada: { bg: Colors.successLight, text: Colors.success, label: 'Confirmada' },
-  cancelada:  { bg: Colors.errorLight,   text: Colors.error,   label: 'Cancelada' },
-  concluida:  { bg: Colors.successLight, text: Colors.success, label: 'Concluída' },
+  confirmada: { bg: Colors.successLight, text: Colors.successText, label: 'Confirmada' },
+  cancelada:  { bg: Colors.errorLight,   text: Colors.errorText,   label: 'Cancelada' },
+  concluida:  { bg: Colors.successLight, text: Colors.successText, label: 'Concluída' },
   pendente:   { bg: Colors.warningLight, text: Colors.warning, label: 'Pendente' },
 };
 

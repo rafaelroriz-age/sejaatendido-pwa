@@ -12,19 +12,22 @@ import {
 import { getUser } from '../storage/localStorage';
 import Colors, { Radius } from '../theme/colors';
 import CreditCardForm, { type CreditCardTokenResult } from '../components/CreditCardForm';
+import { maskPhone } from '../utils/phone';
+import { filtrarAgenciaInput, validateAgencia, validateConta } from '../utils/bankValidation';
+import { useVoltar } from '../hooks/useVoltar';
 
 type TipoChavePix = 'CPF' | 'CNPJ' | 'EMAIL' | 'TELEFONE' | 'ALEATORIA';
 
 const TIPOS_CHAVE: { value: TipoChavePix; label: string }[] = [
   { value: 'CPF', label: 'CPF' },
   { value: 'CNPJ', label: 'CNPJ' },
-  { value: 'EMAIL', label: 'Email' },
+  { value: 'EMAIL', label: 'E-mail' },
   { value: 'TELEFONE', label: 'Telefone' },
-  { value: 'ALEATORIA', label: 'Chave Aleatoria' },
+  { value: 'ALEATORIA', label: 'Chave Aleatória' },
 ];
 
 const BANCOS = [
-  'Banco do Brasil', 'Bradesco', 'Caixa Economica', 'Itau Unibanco',
+  'Banco do Brasil', 'Bradesco', 'Caixa Econômica', 'Itaú Unibanco',
   'Santander', 'Nubank', 'Inter', 'C6 Bank', 'BTG Pactual',
   'Sicoob', 'Sicredi', 'PagBank', 'Original', 'Safra', 'Outro',
 ];
@@ -35,7 +38,7 @@ function getPlaceholder(tipo: TipoChavePix): string {
     case 'CNPJ': return '00.000.000/0000-00';
     case 'EMAIL': return 'email@exemplo.com';
     case 'TELEFONE': return '(00) 90000-0000';
-    case 'ALEATORIA': return 'Cole sua chave aleatoria';
+    case 'ALEATORIA': return 'Cole sua chave aleatória';
   }
 }
 
@@ -56,13 +59,6 @@ function maskCNPJ(v: string): string {
   return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
 }
 
-function maskPhone(v: string): string {
-  const d = v.replace(/\D/g, '').slice(0, 11);
-  if (d.length <= 2) return `(${d}`;
-  if (d.length <= 7) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
-  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
-}
-
 function applyMask(tipo: TipoChavePix, value: string): string {
   switch (tipo) {
     case 'CPF': return maskCPF(value);
@@ -75,16 +71,17 @@ function applyMask(tipo: TipoChavePix, value: string): string {
 function validateChave(tipo: TipoChavePix, value: string): string | null {
   const digits = value.replace(/\D/g, '');
   switch (tipo) {
-    case 'CPF': return digits.length === 11 ? null : 'CPF deve ter 11 digitos';
-    case 'CNPJ': return digits.length === 14 ? null : 'CNPJ deve ter 14 digitos';
-    case 'EMAIL': return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) ? null : 'Email invalido';
-    case 'TELEFONE': return digits.length >= 10 && digits.length <= 11 ? null : 'Telefone invalido';
-    case 'ALEATORIA': return value.trim().length >= 10 ? null : 'Chave invalida';
+    case 'CPF': return digits.length === 11 ? null : 'CPF deve ter 11 dígitos';
+    case 'CNPJ': return digits.length === 14 ? null : 'CNPJ deve ter 14 dígitos';
+    case 'EMAIL': return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) ? null : 'E-mail inválido';
+    case 'TELEFONE': return digits.length >= 10 && digits.length <= 11 ? null : 'Telefone inválido';
+    case 'ALEATORIA': return value.trim().length >= 10 ? null : 'Chave inválida';
   }
 }
 
 export default function BankDetails() {
   const navigate = useNavigate();
+  const voltar = useVoltar();
   const [perfil, setPerfil] = useState<DadosBancariosPerfil>('MEDICO');
 
   // Medico flow (recebimento)
@@ -95,10 +92,15 @@ export default function BankDetails() {
   const [bancoSelecionado, setBancoSelecionado] = useState('');
   const [agencia, setAgencia] = useState('');
   const [conta, setConta] = useState('');
+  const [agenciaError, setAgenciaError] = useState<string | null>(null);
+  const [contaError, setContaError] = useState<string | null>(null);
   const [showBancoList, setShowBancoList] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [loadingData, setLoadingData] = useState(true);
+  // Falha ao carregar o cadastro: mostra banner com "Tentar novamente" e desabilita
+  // o salvar, para não sobrescrever um cadastro existente que não foi lido.
+  const [dadosLoadError, setDadosLoadError] = useState(false);
   const [saveMsg, setSaveMsg] = useState('');
   const [saveError, setSaveError] = useState('');
 
@@ -111,32 +113,37 @@ export default function BankDetails() {
   const [cartaoMsg, setCartaoMsg] = useState('');
   const [cartaoError, setCartaoError] = useState('');
 
-  useEffect(() => {
-    let active = true;
+  async function carregarInicial() {
+    try {
+      const user = await getUser();
 
-    async function bootstrap() {
-      try {
-        const user = await getUser();
-        if (!active) return;
+      const nextPerfil: DadosBancariosPerfil = user?.tipo === 'PACIENTE' ? 'PACIENTE' : 'MEDICO';
+      setPerfil(nextPerfil);
 
-        const nextPerfil: DadosBancariosPerfil = user?.tipo === 'PACIENTE' ? 'PACIENTE' : 'MEDICO';
-        setPerfil(nextPerfil);
-
-        if (nextPerfil === 'PACIENTE') {
-          setLoadingData(false);
-          await loadCartoesSalvos();
-          return;
-        }
-
-        await loadDados(nextPerfil);
-      } catch {
-        if (active) setLoadingData(false);
+      if (nextPerfil === 'PACIENTE') {
+        setDadosLoadError(false);
+        setLoadingData(false);
+        await loadCartoesSalvos();
+        return;
       }
-    }
 
-    void bootstrap();
-    return () => { active = false; };
+      await loadDados(nextPerfil);
+    } catch {
+      setDadosLoadError(true);
+      setLoadingData(false);
+    }
+  }
+
+  useEffect(() => {
+    void carregarInicial();
+    // Carga única na montagem; "Tentar novamente" chama carregarInicial de novo.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  function handleRetryCarga() {
+    setLoadingData(true);
+    void carregarInicial();
+  }
 
   async function loadCartoesSalvos() {
     setLoadingCartoes(true);
@@ -201,8 +208,9 @@ export default function BankDetails() {
           setConta(data.conta || '');
         }
       }
+      setDadosLoadError(false);
     } catch {
-      // noop
+      setDadosLoadError(true);
     } finally {
       setLoadingData(false);
     }
@@ -220,6 +228,7 @@ export default function BankDetails() {
   }
 
   async function handleSave() {
+    if (dadosLoadError) return;
     setSaveError('');
     setSaveMsg('');
 
@@ -227,6 +236,20 @@ export default function BankDetails() {
     if (error) {
       setChaveError(error);
       return;
+    }
+
+    if (showBanco) {
+      // Valida agência e conta antes do envio (src/utils/bankValidation.ts);
+      // inválido não chama a API. Payload abaixo inalterado.
+      const nextAgenciaError = validateAgencia(agencia);
+      const nextContaError = validateConta(conta);
+      setAgenciaError(nextAgenciaError);
+      setContaError(nextContaError);
+      if (!bancoSelecionado) {
+        setSaveError('Selecione o banco para continuar.');
+        return;
+      }
+      if (nextAgenciaError || nextContaError) return;
     }
 
     setLoading(true);
@@ -239,11 +262,11 @@ export default function BankDetails() {
         conta: showBanco ? conta : undefined,
       }, perfil);
 
-      setSaveMsg('Dados bancarios salvos com sucesso!');
+      setSaveMsg('Dados bancários salvos com sucesso!');
       setSaveError('');
       setTimeout(() => setSaveMsg(''), 3000);
     } catch {
-      setSaveError('Nao foi possivel salvar os dados bancarios.');
+      setSaveError('Não foi possível salvar os dados bancários.');
     } finally {
       setLoading(false);
     }
@@ -266,7 +289,7 @@ export default function BankDetails() {
   if (loadingData) {
     return (
       <div style={{ minHeight: '100vh', backgroundColor: Colors.bg, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
-        <div className="spinner" />
+        <div role="status" aria-label="Carregando" className="spinner spinner--primary" />
       </div>
     );
   }
@@ -274,14 +297,24 @@ export default function BankDetails() {
   return (
     <div style={{ minHeight: '100vh', backgroundColor: Colors.bg }}>
       <div style={{ backgroundColor: Colors.doctor, padding: '28px 16px 16px', borderRadius: '0 0 20px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <button onClick={() => navigate(-1)} style={{ color: '#fff', fontSize: 15, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}>← Voltar</button>
+        <button onClick={voltar} style={{ justifySelf: 'start', color: '#fff', fontSize: 15, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}>← Voltar</button>
         <span style={{ color: '#fff', fontSize: 18, fontWeight: 800, letterSpacing: -0.3, display: 'block', textAlign: 'center' }}>
           {isPaciente ? 'Pagamento' : 'Dados para Recebimento'}
         </span>
-        <div style={{ width: 50 }} />
       </div>
 
       <div style={{ padding: 20, overflowY: 'auto' }}>
+        {!isPaciente && dadosLoadError && (
+          <div role="alert" style={{ marginBottom: 16, backgroundColor: Colors.errorLight, border: `1px solid ${Colors.error}`, borderRadius: Radius.md, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span style={{ flex: 1, fontSize: 13, color: Colors.error, fontWeight: 600 }}>
+              Não foi possível carregar seus dados bancários. Salvar está desativado para não substituir o cadastro existente.
+            </span>
+            <button type="button" onClick={handleRetryCarga} style={{ backgroundColor: Colors.error, color: '#fff', border: 'none', borderRadius: Radius.sm, padding: '6px 12px', fontWeight: 700, fontSize: 12, cursor: 'pointer', flexShrink: 0 }}>
+              Tentar novamente
+            </button>
+          </div>
+        )}
+
         {isPaciente ? (
           <>
             <div style={{ display: 'flex', alignItems: 'center', backgroundColor: Colors.accentSoft, borderRadius: 16, padding: 16, marginBottom: 16, gap: 12 }}>
@@ -403,39 +436,74 @@ export default function BankDetails() {
             </div>
 
             <div style={{ backgroundColor: Colors.card, borderRadius: 20, padding: 20, marginBottom: 16, boxShadow: '0 4px 12px rgba(0,0,0,0.06)' }}>
-              <div onClick={() => setShowBanco(!showBanco)} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}>
+              <button type="button" onClick={() => setShowBanco(!showBanco)} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', width: '100%', background: 'none', border: 'none', padding: 0, textAlign: 'left', fontFamily: 'inherit' }}>
                 <div>
-                  <span style={{ fontSize: 17, fontWeight: 800, color: Colors.textPrimary, letterSpacing: -0.3, display: 'block' }}>Dados Bancarios Completos</span>
+                  <span style={{ fontSize: 17, fontWeight: 800, color: Colors.textPrimary, letterSpacing: -0.3, display: 'block' }}>Dados Bancários Completos</span>
                   <span style={{ fontSize: 12, color: Colors.textMuted, marginTop: 2, display: 'block' }}>Opcional</span>
                 </div>
                 <span style={{ fontSize: 24, color: Colors.textMuted, fontWeight: 600 }}>{showBanco ? '−' : '+'}</span>
-              </div>
+              </button>
 
               {showBanco && (
                 <div style={{ marginTop: 16, borderTop: `1px solid ${Colors.borderLight}`, paddingTop: 8 }}>
                   <label style={{ fontSize: 13, fontWeight: 700, color: Colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, display: 'block', marginBottom: 8, marginTop: 12 }}>Banco</label>
-                  <div onClick={() => setShowBancoList(!showBancoList)} style={{ ...inputStyle, cursor: 'pointer', color: bancoSelecionado ? Colors.textPrimary : Colors.textMuted }}>
+                  <button
+                    type="button"
+                    role="combobox"
+                    aria-expanded={showBancoList}
+                    aria-haspopup="listbox"
+                    onClick={() => setShowBancoList(!showBancoList)}
+                    style={{ ...inputStyle, cursor: 'pointer', color: bancoSelecionado ? Colors.textPrimary : Colors.textMuted, textAlign: 'left' }}
+                  >
                     {bancoSelecionado || 'Selecione o banco'}
-                  </div>
+                  </button>
 
                   {showBancoList && (
-                    <div style={{ backgroundColor: Colors.card, borderRadius: 14, border: `1px solid ${Colors.border}`, marginTop: 8, marginBottom: 8, maxHeight: 200, overflowY: 'auto' }}>
+                    <div role="listbox" aria-label="Bancos" style={{ backgroundColor: Colors.card, borderRadius: 14, border: `1px solid ${Colors.border}`, marginTop: 8, marginBottom: 8, maxHeight: 200, overflowY: 'auto' }}>
                       {BANCOS.map(banco => (
-                        <div key={banco} onClick={() => { setBancoSelecionado(banco); setShowBancoList(false); }} style={{
-                          padding: '14px 16px', borderBottom: `1px solid ${Colors.borderLight}`, cursor: 'pointer',
-                          backgroundColor: bancoSelecionado === banco ? Colors.doctorLight : 'transparent',
-                          color: bancoSelecionado === banco ? Colors.doctor : Colors.textPrimary,
-                          fontWeight: bancoSelecionado === banco ? 700 : 400, fontSize: 15,
-                        }}>{banco}</div>
+                        <button
+                          key={banco}
+                          type="button"
+                          role="option"
+                          aria-selected={bancoSelecionado === banco}
+                          onClick={() => { setBancoSelecionado(banco); setShowBancoList(false); }}
+                          style={{
+                            width: '100%', padding: '14px 16px', borderBottom: `1px solid ${Colors.borderLight}`, cursor: 'pointer',
+                            backgroundColor: bancoSelecionado === banco ? Colors.doctorLight : 'transparent',
+                            color: bancoSelecionado === banco ? Colors.doctor : Colors.textPrimary,
+                            fontWeight: bancoSelecionado === banco ? 700 : 400, fontSize: 15, textAlign: 'left', border: 'none',
+                          }}
+                        >{banco}</button>
                       ))}
                     </div>
                   )}
 
-                  <label style={{ fontSize: 13, fontWeight: 700, color: Colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, display: 'block', marginBottom: 8, marginTop: 12 }}>Agencia</label>
-                  <input value={agencia} onChange={e => setAgencia(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="0000" disabled={loading} style={inputStyle} />
+                  <label style={{ fontSize: 13, fontWeight: 700, color: Colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, display: 'block', marginBottom: 8, marginTop: 12 }}>Agência</label>
+                  <input
+                    value={agencia}
+                    onChange={e => { setAgencia(filtrarAgenciaInput(e.target.value)); if (agenciaError) setAgenciaError(null); }}
+                    placeholder="0000"
+                    disabled={loading}
+                    inputMode="numeric"
+                    aria-label="Agência"
+                    aria-invalid={agenciaError ? true : undefined}
+                    aria-describedby={agenciaError ? 'agencia-erro' : undefined}
+                    style={{ ...inputStyle, borderColor: agenciaError ? Colors.error : Colors.border }}
+                  />
+                  {agenciaError && <span id="agencia-erro" role="alert" style={{ fontSize: 12, color: Colors.errorText, marginTop: 6, fontWeight: 600, display: 'block' }}>{agenciaError}</span>}
 
-                  <label style={{ fontSize: 13, fontWeight: 700, color: Colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, display: 'block', marginBottom: 8, marginTop: 12 }}>Numero da Conta</label>
-                  <input value={conta} onChange={e => setConta(e.target.value)} placeholder="00000-0" disabled={loading} style={inputStyle} />
+                  <label style={{ fontSize: 13, fontWeight: 700, color: Colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, display: 'block', marginBottom: 8, marginTop: 12 }}>Número da Conta</label>
+                  <input
+                    value={conta}
+                    onChange={e => { setConta(e.target.value); if (contaError) setContaError(null); }}
+                    placeholder="00000-0"
+                    disabled={loading}
+                    aria-label="Número da conta"
+                    aria-invalid={contaError ? true : undefined}
+                    aria-describedby={contaError ? 'conta-erro' : undefined}
+                    style={{ ...inputStyle, borderColor: contaError ? Colors.error : Colors.border }}
+                  />
+                  {contaError && <span id="conta-erro" role="alert" style={{ fontSize: 12, color: Colors.errorText, marginTop: 6, fontWeight: 600, display: 'block' }}>{contaError}</span>}
                 </div>
               )}
             </div>
@@ -443,13 +511,13 @@ export default function BankDetails() {
         )}
 
         {!isPaciente && (
-          <button onClick={handleSave} disabled={loading} style={{
+          <button onClick={handleSave} disabled={loading || dadosLoadError} style={{
             width: '100%', backgroundColor: Colors.doctor, borderRadius: 14, padding: 16, border: 'none',
-            cursor: loading ? 'not-allowed' : 'pointer', opacity: loading ? 0.6 : 1,
+            cursor: loading || dadosLoadError ? 'not-allowed' : 'pointer', opacity: loading || dadosLoadError ? 0.6 : 1,
             display: 'flex', justifyContent: 'center', alignItems: 'center',
             boxShadow: `0 6px 12px ${Colors.doctor}59`,
           }}>
-            {loading ? <div className="spinner" /> : <span style={{ color: '#fff', fontSize: 16, fontWeight: 700 }}>Salvar Dados Bancarios</span>}
+            {loading ? <div className="spinner" /> : <span style={{ color: '#fff', fontSize: 16, fontWeight: 700 }}>Salvar Dados Bancários</span>}
           </button>
         )}
 

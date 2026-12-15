@@ -1,15 +1,25 @@
+import { normalizeCrmStatus } from '../utils/crmStatus';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getUser, clearAuthSession, User } from '../storage/localStorage';
+import { formatStatusLabel } from '../utils/labels';
+import { getUser, User } from '../storage/localStorage';
+import { performLogout } from '../utils/logout';
 import { Consulta, fetchConsultasMedico, fetchCrmStatus, updateConsultaMedico } from '../services/api';
 import { showErrorAlert } from '../utils/errorHandler';
-import { formatConsultaDate, formatConsultaTime } from '../utils/datetime';
-import { isConsultaAceita, isConsultaConcluida, isConsultaPendente, podeEntrarNaConsulta } from '../constants/consultaStatus';
-import Colors, { Font, Space, Radius } from '../theme/colors';
+import { confirmDialog } from '../utils/dialog';
+import { formatConsultaDate, formatConsultaTime, toSaoPauloYmd, todayIsoInSaoPaulo } from '../utils/datetime';
+import { isConsultaAceita, isConsultaConcluida, isConsultaPendente, podeFinalizarConsulta } from '../constants/consultaStatus';
+import { getConsultaEstado, linkIndisponivel, podeMostrarEntrada } from '../utils/consultaState';
+import { EntrarNaConsultaLink, EstadoConsulta, LinkIndisponivelBanner } from '../components/ConsultaConexao';
+import Colors, { Font, Space, Radius, Gradients } from '../theme/colors';
 import Avatar from '../components/Avatar';
 import Badge from '../components/Badge';
 import Card from '../components/Card';
 import { Icon, IconName } from '../components/Icon';
+
+// Mesma cadência do Dashboard do paciente: sincroniza aceite/meetLink sem recarregar
+// a página (o banner de link indisponível promete atualização automática).
+const CONSULTAS_POLL_INTERVAL_MS = 30000;
 
 export default function DoctorDashboard() {
   const navigate = useNavigate();
@@ -18,14 +28,6 @@ export default function DoctorDashboard() {
   const [loading, setLoading] = useState(true);
   const [crmValidado, setCrmValidado] = useState<boolean | null>(null);
   const [statusAprovacao, setStatusAprovacao] = useState<'PENDENTE' | 'APROVADO' | 'REJEITADO' | null>(null);
-
-  function mapStatusAprovacao(crm: any): 'PENDENTE' | 'APROVADO' | 'REJEITADO' {
-    const explicitStatus = String(crm?.status ?? '').toUpperCase();
-    if (explicitStatus.includes('REJEIT')) return 'REJEITADO';
-    if (explicitStatus.includes('APROV') || explicitStatus.includes('ATIVO')) return 'APROVADO';
-    if (explicitStatus.includes('PEND')) return 'PENDENTE';
-    return crm?.crmCartaoValidado ? 'APROVADO' : 'PENDENTE';
-  }
 
   async function loadConsultas() {
     try {
@@ -46,12 +48,12 @@ export default function DoctorDashboard() {
         fetchCrmStatus()
           .then(s => {
             setCrmValidado(s.crmCartaoValidado);
-            setStatusAprovacao(mapStatusAprovacao(s));
+            setStatusAprovacao(normalizeCrmStatus(s));
           })
           .catch(() => {
             const fallback = userData?.crmCartaoValidado ?? null;
             setCrmValidado(fallback);
-            setStatusAprovacao(fallback ? 'APROVADO' : 'PENDENTE');
+            setStatusAprovacao(normalizeCrmStatus({ crmCartaoValidado: fallback }));
           });
       } catch (error) {
         showErrorAlert(error, 'Erro ao carregar consultas do médico');
@@ -60,14 +62,30 @@ export default function DoctorDashboard() {
       }
     }
     loadData();
+
+    // Polling silencioso: aba oculta não consulta; erro passageiro não gera alerta
+    // nem apaga a lista já exibida.
+    const poll = setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      fetchConsultasMedico().then(setConsultas).catch(() => {});
+    }, CONSULTAS_POLL_INTERVAL_MS);
+    return () => clearInterval(poll);
   }, []);
 
   async function handleLogout() {
-    await clearAuthSession();
+    await performLogout();
     navigate('/login', { replace: true });
   }
 
   async function handleUpdateConsulta(id: string, acao: 'ACEITA' | 'RECUSADA' | 'CONCLUIDA') {
+    if (acao === 'RECUSADA') {
+      const confirmed = await confirmDialog('Deseja realmente recusar esta consulta?', 'Recusar consulta');
+      if (!confirmed) return;
+    }
+    if (acao === 'CONCLUIDA') {
+      const confirmed = await confirmDialog('Deseja finalizar esta consulta?', 'Finalizar consulta');
+      if (!confirmed) return;
+    }
     try {
       await updateConsultaMedico(id, acao);
       // Atualização otimista para feedback imediato...
@@ -81,17 +99,10 @@ export default function DoctorDashboard() {
     }
   }
 
-  function handleIniciarConsulta(c: Consulta) {
-    if (podeEntrarNaConsulta(c) && c.meetLink) {
-      window.open(c.meetLink, '_blank', 'noopener,noreferrer');
-    } else {
-      navigate(`/chat?consultaId=${c.id}`);
-    }
-  }
-
-  function toYmd(dateIso: string) {
-    const d = new Date(dateIso);
-    return `${d.getFullYear()}-${`${d.getMonth() + 1}`.padStart(2, '0')}-${`${d.getDate()}`.padStart(2, '0')}`;
+  // A entrada na sala é o CTA único (EntrarNaConsultaLink); sem link válido o médico
+  // segue com a conversa da consulta.
+  function handleVerConsulta(c: Consulta) {
+    navigate(`/chat?consultaId=${c.id}`);
   }
 
   function formatDate(dateIso: string | undefined) {
@@ -108,25 +119,25 @@ export default function DoctorDashboard() {
   }
 
   const stats = {
-    hoje: consultas.filter(c => { const d = c.dataHora ?? c.data; return d ? toYmd(d) === toYmd(new Date().toISOString()) : false; }).length,
+    hoje: consultas.filter(c => toSaoPauloYmd(c.dataHora ?? c.data) === todayIsoInSaoPaulo()).length,
     pendentes: consultas.filter(c => isConsultaPendente(c.status)).length,
     confirmadas: consultas.filter(c => isConsultaAceita(c.status)).length,
   };
 
   if (loading) {
-    return <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh', backgroundColor: Colors.bg }}><div className="spinner--primary spinner" /></div>;
+    return <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh', backgroundColor: Colors.bg }}><div role="status" aria-label="Carregando" className="spinner--primary spinner" /></div>;
   }
 
   return (
     <div style={{ minHeight: '100vh', backgroundColor: Colors.bg }}>
       <div style={{
-        background: `linear-gradient(135deg, ${Colors.doctor}, #26A69A)`,
+        background: Gradients.doctorHeader,
         padding: '28px 20px 20px', borderRadius: `0 0 ${Radius.xl}px ${Radius.xl}px`,
       }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
-            <div style={{ color: 'rgba(255,255,255,0.8)', fontSize: 14, fontWeight: 600 }}>Ola, Dr(a).</div>
-            <div style={{ color: '#fff', fontSize: 22, fontWeight: 800, letterSpacing: -0.3, marginTop: 2 }}>{user?.nome || 'Medico'}</div>
+            <div style={{ color: 'rgba(255,255,255,0.8)', fontSize: 14, fontWeight: 600 }}>Olá, Dr(a).</div>
+            <div style={{ color: '#fff', fontSize: 22, fontWeight: 800, letterSpacing: -0.3, marginTop: 2 }}>{user?.nome || 'Médico'}</div>
           </div>
           <button onClick={handleLogout} style={{
             backgroundColor: 'rgba(255,255,255,0.2)', borderRadius: Radius.md,
@@ -137,13 +148,14 @@ export default function DoctorDashboard() {
         <div style={{ marginTop: 12, display: 'inline-flex', alignItems: 'center', gap: 8, padding: '6px 12px', borderRadius: Radius.full, backgroundColor: statusAprovacao === 'APROVADO' ? Colors.successLight : statusAprovacao === 'REJEITADO' ? Colors.errorLight : Colors.warningLight }}>
           <span style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: statusAprovacao === 'APROVADO' ? Colors.success : statusAprovacao === 'REJEITADO' ? Colors.error : Colors.warning }} />
           <span style={{ fontSize: 12, fontWeight: 800, color: statusAprovacao === 'APROVADO' ? Colors.success : statusAprovacao === 'REJEITADO' ? Colors.error : Colors.warning }}>
-            Status: {statusAprovacao ?? 'PENDENTE'}
+            Status: {formatStatusLabel(statusAprovacao ?? 'PENDENTE')}
           </span>
         </div>
       </div>
 
       {(statusAprovacao === 'PENDENTE' || crmValidado === false) && (
-        <div
+        <button
+          type="button"
           onClick={() => navigate('/crm-validation')}
           style={{
             margin: '12px 20px 0',
@@ -155,6 +167,9 @@ export default function DoctorDashboard() {
             alignItems: 'center',
             gap: 10,
             cursor: 'pointer',
+            width: 'calc(100% - 40px)',
+            textAlign: 'left',
+            fontFamily: 'inherit',
           }}
         >
           <Icon name="alert-triangle" size={20} color="#856404" />
@@ -162,8 +177,8 @@ export default function DoctorDashboard() {
             <div style={{ fontSize: 14, fontWeight: 700, color: '#856404' }}>CRM não validado</div>
             <div style={{ fontSize: 12, color: '#856404', marginTop: 2 }}>Valide sua carteirinha para receber pacientes. Toque aqui.</div>
           </div>
-          <span style={{ fontSize: 18, color: '#856404' }}>›</span>
-        </div>
+          <Icon name="chevron-right" size={18} color="#856404" />
+        </button>
       )}
 
       {statusAprovacao === 'REJEITADO' && (
@@ -190,7 +205,16 @@ export default function DoctorDashboard() {
         </div>
 
         <h3 style={{ fontSize: Font.lg, fontWeight: 800, color: Colors.textPrimary, marginBottom: Space.md + 2, letterSpacing: -0.3 }}>Próximas Consultas</h3>
-        {consultas.map(c => (
+        {consultas.length === 0 && (
+          <div style={{ backgroundColor: Colors.card, borderRadius: Radius.lg, padding: Space.xl, textAlign: 'center', marginBottom: Space.md, boxShadow: '0 4px 12px rgba(0,0,0,0.06)' }}>
+            <div style={{ fontSize: Font.sm, fontWeight: 700, color: Colors.textPrimary }}>Nenhuma consulta agendada</div>
+            <div style={{ fontSize: Font.xs + 1, color: Colors.textSecondary, marginTop: 4 }}>Quando um paciente agendar, a consulta aparecerá aqui.</div>
+          </div>
+        )}
+        {consultas.map(c => {
+          const estado = getConsultaEstado(c.status);
+          const mostrarEntrada = podeMostrarEntrada(c);
+          return (
           <Card key={c.id} style={{ marginBottom: Space.md }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: Space.md }}>
               <div style={{ display: 'flex', alignItems: 'center', flex: 1 }}>
@@ -200,25 +224,29 @@ export default function DoctorDashboard() {
                   <div style={{ fontSize: Font.xs + 1, color: Colors.textSecondary, marginTop: 2 }}>{c.sintomas ?? c.motivo}</div>
                 </div>
               </div>
-              <Badge status={c.status} />
+              {estado.chave === 'DESCONHECIDO' && <Badge status={c.status} />}
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', marginBottom: Space.md }}>
+            <div style={{ display: 'flex', alignItems: 'center' }}>
               <span style={{ backgroundColor: Colors.inputBg, borderRadius: Radius.sm, padding: '6px 10px', fontSize: Font.xs + 1, fontWeight: 700, color: Colors.textPrimary, marginRight: Space.md }}>{formatHour(c.dataHora ?? c.data)}</span>
               <span style={{ fontSize: Font.xs + 1, color: Colors.textSecondary }}>{formatDate(c.dataHora ?? c.data)}</span>
             </div>
-            <div style={{ display: 'flex', gap: 10 }}>
+            {estado.chave !== 'DESCONHECIDO' && <EstadoConsulta estado={estado} papel="medico" />}
+            {/* FE-02: CTA único somente com link https válido em ACEITA/EM_ANDAMENTO. */}
+            {mostrarEntrada && <EntrarNaConsultaLink meetLink={c.meetLink} cor={Colors.doctor} corTexto="#fff" consultaId={c.id} papel="medico" />}
+            {linkIndisponivel(c) && <LinkIndisponivelBanner consultaId={c.id} papel="medico" meetLink={c.meetLink} />}
+            <div style={{ display: 'flex', gap: 10, marginTop: Space.md }}>
               {(() => {
                 const isPending = isConsultaPendente(c.status);
                 const isActive = isConsultaAceita(c.status);
                 const isConcluded = isConsultaConcluida(c.status);
                 return (
                   <>
-                    {!isConcluded && (
+                    {!isConcluded && !mostrarEntrada && (
                       <button
-                        onClick={() => handleIniciarConsulta(c)}
-                        style={{ flex: 1, backgroundColor: Colors.doctor, borderRadius: Radius.md, padding: 12, border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}
+                        onClick={() => handleVerConsulta(c)}
+                        style={{ flex: 1, backgroundColor: Colors.card, borderRadius: Radius.md, padding: 12, border: `1px solid ${Colors.doctor}`, color: Colors.doctor, fontSize: 14, fontWeight: 700, cursor: 'pointer' }}
                       >
-                        {isActive ? 'Entrar na Consulta' : 'Ver Consulta'}
+                        Ver Consulta
                       </button>
                     )}
                     {isPending && (
@@ -227,7 +255,8 @@ export default function DoctorDashboard() {
                         <button onClick={() => handleUpdateConsulta(c.id, 'RECUSADA')} style={{ flex: 1, backgroundColor: Colors.errorLight, borderRadius: Radius.md, padding: 12, border: 'none', color: Colors.error, fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>Recusar</button>
                       </>
                     )}
-                    {isActive && (
+                    {/* Backend só aceita CONCLUIDA para ACEITA depois do horário de início. */}
+                    {isActive && podeFinalizarConsulta(c) && (
                       <button
                         onClick={() => handleUpdateConsulta(c.id, 'CONCLUIDA')}
                         style={{ flex: 1, backgroundColor: Colors.successLight, borderRadius: Radius.md, padding: 12, border: 'none', color: Colors.success, fontSize: 14, fontWeight: 700, cursor: 'pointer' }}
@@ -246,7 +275,8 @@ export default function DoctorDashboard() {
               })()}
             </div>
           </Card>
-        ))}
+          );
+        })}
 
         <h3 style={{ fontSize: Font.lg, fontWeight: 800, color: Colors.textPrimary, marginBottom: Space.md + 2, letterSpacing: -0.3 }}>Ações Rápidas</h3>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
@@ -257,12 +287,12 @@ export default function DoctorDashboard() {
             { l: 'Conta', icon: 'landmark' as IconName, color: Colors.info, bg: '#E3F2FD', path: '/bank-details' },
             { l: 'Perfil', icon: 'user' as IconName, color: Colors.warning, bg: Colors.warningLight, path: '/profile' },
           ].map(a => (
-            <div key={a.l} onClick={() => a.path && navigate(a.path)}
-              style={{ flex: '1 1 80px', backgroundColor: Colors.card, borderRadius: Radius.lg, padding: Space.lg, textAlign: 'center', cursor: a.path ? 'pointer' : 'default', boxShadow: '0 2px 6px rgba(0,0,0,0.04)' }}
+            <button key={a.l} type="button" onClick={() => a.path && navigate(a.path)}
+              style={{ flex: '1 1 80px', backgroundColor: Colors.card, borderRadius: Radius.lg, padding: Space.lg, textAlign: 'center', cursor: a.path ? 'pointer' : 'default', boxShadow: '0 2px 6px rgba(0,0,0,0.04)', border: 'none', fontFamily: 'inherit' }}
             >
               <div style={{ width: 44, height: 44, borderRadius: Radius.md, backgroundColor: a.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 8px' }}><Icon name={a.icon} size={20} color={a.color} /></div>
               <div style={{ fontSize: 12, fontWeight: 700, color: Colors.textPrimary }}>{a.l}</div>
-            </div>
+            </button>
           ))}
         </div>
       </div>

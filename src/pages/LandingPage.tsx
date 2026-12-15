@@ -30,12 +30,12 @@ function IconClipboard() {
   return <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke={Colors.primary} strokeWidth="2"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>;
 }
 function IconAdmin() {
-  return <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#7C4DFF" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4" stroke="#7C4DFF" strokeWidth="2"/></svg>;
+  return <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke={Colors.admin} strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4" stroke={Colors.admin} strokeWidth="2"/></svg>;
 }
 
 /* ─── Styles as objects matching brand identity ─── */
 const s = {
-  page: { minHeight: '100vh', fontFamily: "'Plus Jakarta Sans', 'Helvetica Neue', system-ui, sans-serif", color: Colors.textPrimary, background: Colors.bg, overflowX: 'hidden' as const },
+  page: { minHeight: '100vh', fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif", color: Colors.textPrimary, background: Colors.bg, overflowX: 'hidden' as const },
   // NAV
   nav: { position: 'sticky' as const, top: 0, zIndex: 100, background: 'rgba(247,248,252,0.88)', backdropFilter: 'blur(12px)', borderBottom: `1px solid ${Colors.border}` },
   navInner: { maxWidth: 1100, margin: '0 auto', padding: '0 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: 64 },
@@ -210,7 +210,7 @@ export default function LandingPage() {
             {[
               { icon: <IconCalendar />, title: 'Agendamento inteligente', desc: 'Escolha o médico, selecione data e horário na janela de atendimento (06h a 00h) e confirme em poucos toques.' },
               { icon: <IconChat />, title: 'Chat em tempo real', desc: 'Converse diretamente com seu médico antes e depois da consulta. Tire dúvidas sem sair do app.' },
-              { icon: <IconPayment />, title: 'Pagamento via PIX e Cartão', desc: 'Pague sua consulta com PIX (QR Code ou copia e cola) ou cartão de crédito, com confirmação instantânea.' },
+              { icon: <IconPayment />, title: 'Pagamento via PIX', desc: 'Pague sua consulta com PIX (QR Code ou copia e cola), com confirmação instantânea.' },
               { icon: <IconUsers />, title: 'Perfis verificados', desc: 'Todos os médicos passam por verificação de registro no conselho de classe antes de atender.' },
               { icon: <IconBell />, title: 'Notificações personalizadas', desc: 'Receba lembretes por Push, Email ou WhatsApp — 24h e 1h antes da consulta. Você escolhe o canal.' },
               { icon: <IconShield />, title: 'Privacidade e segurança', desc: 'Seus dados são criptografados e protegidos em conformidade com a LGPD. Autenticação com token seguro.' },
@@ -240,7 +240,7 @@ export default function LandingPage() {
             {[
               { n: '1', title: 'Crie sua conta', desc: 'Cadastro rápido como paciente ou médico. Verificação de e-mail automática para sua segurança.' },
               { n: '2', title: 'Agende sua consulta', desc: 'Encontre médicos por especialidade, escolha data e horário disponível e confirme o agendamento.' },
-              { n: '3', title: 'Pague e seja atendido', desc: 'Pague via PIX ou cartão, receba confirmação instantânea e acesse o chat com seu médico.' },
+              { n: '3', title: 'Pague e seja atendido', desc: 'Pague via PIX, receba confirmação instantânea e acesse o chat com seu médico.' },
             ].map((step, i) => (
               <div key={i} style={s.step}>
                 <div style={s.stepNum}>{step.n}</div>
@@ -264,7 +264,7 @@ export default function LandingPage() {
               <h3 style={{ ...s.audTitle, color: Colors.primary }}>Para pacientes</h3>
               <p style={{ ...s.audDesc, color: Colors.textSecondary }}>Agende consultas sem burocracia e cuide da sua saúde com facilidade.</p>
               <ul style={s.audList}>
-                {['Busque médicos por especialidade', 'Agendamento em menos de 2 min', 'Pagamento via PIX ou cartão', 'Chat direto com o profissional', 'Notificações por Push, Email e WhatsApp', 'Histórico completo de consultas', '100% gratuito para criar conta'].map((t, i) => (
+                {['Busque médicos por especialidade', 'Agendamento em menos de 2 min', 'Pagamento via PIX', 'Chat direto com o profissional', 'Notificações por Push, Email e WhatsApp', 'Histórico completo de consultas', '100% gratuito para criar conta'].map((t, i) => (
                   <li key={i} style={s.audLi}>
                     <span style={{ color: Colors.primary, fontWeight: 700, flexShrink: 0 }}>✓</span> {t}
                   </li>

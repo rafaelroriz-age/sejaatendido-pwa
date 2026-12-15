@@ -6,6 +6,9 @@ import Colors, { Font, Space, Radius } from '../theme/colors';
 import LegalConsent, { LegalConsentErrors } from '../components/LegalConsent';
 import { Icon } from '../components/Icon';
 import { LEGAL_PRIVACY_VERSION, LEGAL_TERMS_VERSION } from '../config/legal';
+import { maskPhone } from '../utils/phone';
+import { isPdfFile, MAX_PDF_SIZE_BYTES } from '../utils/pdfFile';
+import { validatePassword } from '../utils/password';
 
 type SignupStep = 1 | 2 | 3 | 4;
 
@@ -17,15 +20,13 @@ function applyCpfMask(value: string): string {
   return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}-${digits.slice(9)}`;
 }
 
-function maskPhone(v: string): string {
-  const d = v.replace(/\D/g, '').slice(0, 11);
-  if (d.length <= 2) return d.length ? `(${d}` : '';
-  if (d.length <= 7) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
-  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
-}
-
 function normalizePhone(v: string): string {
   return v.replace(/\D/g, '');
+}
+
+/** Mensagem de erro de um passo do cadastro, sempre prefixada com "Passo N:". */
+function stepErrorMessage(step: SignupStep, msg: string): string {
+  return `Passo ${step}: ${msg}`;
 }
 
 function fileToBase64(file: File): Promise<string> {
@@ -64,15 +65,6 @@ function isValidCpf(cpf: string): boolean {
   return r === parseInt(d[10]);
 }
 
-function validatePassword(senha: string): string | null {
-  if (senha.length < 8) return 'A senha deve ter pelo menos 8 caracteres';
-  if (!/[A-Z]/.test(senha)) return 'A senha deve conter pelo menos uma letra maiuscula';
-  if (!/[a-z]/.test(senha)) return 'A senha deve conter pelo menos uma letra minuscula';
-  if (!/[0-9]/.test(senha)) return 'A senha deve conter pelo menos um numero';
-  if (!/[^A-Za-z0-9]/.test(senha)) return 'A senha deve conter pelo menos um caractere especial';
-  return null;
-}
-
 export default function SignupScreen() {
   const navigate = useNavigate();
 
@@ -99,25 +91,29 @@ export default function SignupScreen() {
   const [loading, setLoading] = useState(false);
   const [registered, setRegistered] = useState(false);
   const [stepError, setStepError] = useState('');
+  const [invalidField, setInvalidField] = useState<string | null>(null);
   const [signupError, setSignupError] = useState('');
 
   const progress = useMemo(() => (step / 4) * 100, [step]);
 
   function validateStep(current: SignupStep): boolean {
     setStepError('');
+    setInvalidField(null);
+    const fail = (field: string | null, msg: string) => {
+      setStepError(stepErrorMessage(current, msg));
+      setInvalidField(field);
+      return false;
+    };
     if (current === 1) {
       if (!nome.trim() || !email.trim()) {
-        setStepError('Preencha nome e email para continuar.');
-        return false;
+        return fail(!nome.trim() ? 'nome' : 'email', 'preencha nome e e-mail para continuar.');
       }
       const rawCpf = cpf.replace(/\D/g, '');
       if (rawCpf && !isValidCpf(rawCpf)) {
-        setStepError('CPF inválido. Verifique os dígitos.');
-        return false;
+        return fail('cpf', 'CPF inválido. Verifique os dígitos.');
       }
       if (tipo === 'MEDICO' && !rawCpf) {
-        setStepError('Informe um CPF válido (11 dígitos).');
-        return false;
+        return fail('cpf', 'informe um CPF válido (11 dígitos).');
       }
       return true;
     }
@@ -125,34 +121,26 @@ export default function SignupScreen() {
     if (current === 2) {
       const normalized = normalizePhone(telefone);
       if (normalized.length < 10 || normalized.length > 11) {
-        setStepError('Informe um telefone/WhatsApp válido com DDD.');
-        return false;
+        return fail('telefone', 'informe um telefone/WhatsApp válido com DDD.');
       }
       return true;
     }
 
     if (current === 3) {
       const pwdError = validatePassword(senha);
-      if (pwdError) {
-        setStepError(pwdError);
-        return false;
-      }
+      if (pwdError) return fail('senha', pwdError);
       if (senha !== confirmaSenha) {
-        setStepError('As senhas não coincidem.');
-        return false;
+        return fail('confirmaSenha', 'as senhas não coincidem.');
       }
       if (tipo === 'MEDICO') {
         if (!crm.trim()) {
-          setStepError('Informe o numero do CRM para continuar.');
-          return false;
+          return fail('crm', 'informe o número do CRM para continuar.');
         }
         if (crmUf.trim().length !== 2) {
-          setStepError('Informe a UF do CRM com 2 letras.');
-          return false;
+          return fail('crmUf', 'informe a UF do CRM com 2 letras.');
         }
         if (!crmPdfBase64 || !crmPdfNome) {
-          setStepError('Anexe a carteirinha CRM em PDF para continuar.');
-          return false;
+          return fail('crmPdf', 'anexe a carteirinha CRM em PDF para continuar.');
         }
       }
       return true;
@@ -164,7 +152,10 @@ export default function SignupScreen() {
         privacidade: aceitouPrivacidade ? undefined : 'Você precisa aceitar a Política de Privacidade.',
       };
       setLegalErrors(nextErrors);
-      if (nextErrors.termos || nextErrors.privacidade) return false;
+      if (nextErrors.termos || nextErrors.privacidade) {
+        setStepError(stepErrorMessage(4, 'aceite os Termos e a Política de Privacidade para finalizar.'));
+        return false;
+      }
       return true;
     }
 
@@ -179,8 +170,16 @@ export default function SignupScreen() {
 
   function handleBack() {
     setStepError('');
+    setInvalidField(null);
     setSignupError('');
     if (step > 1) setStep((step - 1) as SignupStep);
+  }
+
+  function handleFormSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (loading) return;
+    if (step < 4) handleNext();
+    else handleSignup();
   }
 
   async function handleCrmPdfChange(event: React.ChangeEvent<HTMLInputElement>) {
@@ -191,20 +190,19 @@ export default function SignupScreen() {
       return;
     }
 
-    if (file.type !== 'application/pdf') {
+    if (!isPdfFile(file)) {
       setCrmPdfNome('');
       setCrmPdfBase64('');
       event.target.value = '';
-      setStepError('Envie a carteirinha em formato PDF.');
+      setStepError(stepErrorMessage(3, 'Envie a carteirinha em formato PDF.'));
       return;
     }
 
-    const maxBytes = 5 * 1024 * 1024;
-    if (file.size > maxBytes) {
+    if (file.size > MAX_PDF_SIZE_BYTES) {
       setCrmPdfNome('');
       setCrmPdfBase64('');
       event.target.value = '';
-      setStepError('O PDF deve ter no máximo 5MB.');
+      setStepError(stepErrorMessage(3, 'O PDF deve ter no máximo 5MB.'));
       return;
     }
 
@@ -216,13 +214,16 @@ export default function SignupScreen() {
     } catch {
       setCrmPdfNome('');
       setCrmPdfBase64('');
-      setStepError('Não foi possível processar o PDF da carteirinha. Tente novamente.');
+      setStepError(stepErrorMessage(3, 'Não foi possível processar o PDF da carteirinha. Tente novamente.'));
     }
   }
 
   async function handleSignup() {
     setSignupError('');
-    if (!validateStep(1) || !validateStep(2) || !validateStep(3) || !validateStep(4)) return;
+    if (!validateStep(1)) { setStep(1); return; }
+    if (!validateStep(2)) { setStep(2); return; }
+    if (!validateStep(3)) { setStep(3); return; }
+    if (!validateStep(4)) return;
 
     setLoading(true);
     try {
@@ -273,8 +274,9 @@ export default function SignupScreen() {
     color: Colors.textPrimary,
     backgroundColor: 'transparent',
     border: 'none',
-    outline: 'none',
   };
+
+  const inv = (f: string) => (invalidField === f ? true : undefined);
 
   const wrapperStyle: React.CSSProperties = {
     backgroundColor: Colors.inputBg,
@@ -290,8 +292,8 @@ export default function SignupScreen() {
           <div style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: Colors.successLight, display: 'flex', justifyContent: 'center', alignItems: 'center', margin: '0 auto 20px' }}><Icon name="mail" size={32} color={Colors.success} /></div>
           <h2 style={{ fontSize: 22, fontWeight: 800, color: Colors.textPrimary, marginBottom: 8 }}>Conta Criada!</h2>
           <p style={{ fontSize: 15, color: Colors.textSecondary, lineHeight: '22px', marginBottom: 24 }}>
-            Enviamos um email de confirmacao para <strong>{email}</strong>. Verifique sua caixa de entrada e spam para ativar sua conta.
-            {tipo === 'MEDICO' && ' Seu CRM foi enviado para validacao automatica no cadastro.'}
+            Enviamos um e-mail de confirmação para <strong>{email}</strong>. Verifique sua caixa de entrada e spam para ativar sua conta.
+            {tipo === 'MEDICO' && ' Seu CRM foi enviado para validação automática no cadastro.'}
           </p>
           <button onClick={() => navigate('/login', { replace: true })} style={{ width: '100%', backgroundColor: Colors.primary, borderRadius: Radius.md, padding: Space.lg, border: 'none', cursor: 'pointer', boxShadow: `0 4px 8px ${Colors.primary}4D` }}>
             <span style={{ color: '#fff', fontSize: Font.md, fontWeight: 700 }}>Ir para Login</span>
@@ -308,18 +310,18 @@ export default function SignupScreen() {
           <img src={`${import.meta.env.BASE_URL}logo-oficial.png`} alt="Seja Atendido" style={{ width: '100%', maxHeight: 120, objectFit: 'contain', marginBottom: 8 }} />
           <h1 style={{ fontSize: Font.xl - 4, fontWeight: 800, color: Colors.textPrimary }}>Criar Conta</h1>
           <p style={{ fontSize: Font.sm, color: Colors.textSecondary, marginBottom: 8 }}>Etapa {step} de 4</p>
-          <div style={{ width: '100%', height: 8, backgroundColor: Colors.borderLight, borderRadius: Radius.full, overflow: 'hidden' }}>
+          <div role="progressbar" aria-valuemin={1} aria-valuemax={4} aria-valuenow={step} aria-label="Progresso do cadastro" style={{ width: '100%', height: 8, backgroundColor: Colors.borderLight, borderRadius: Radius.full, overflow: 'hidden' }}>
             <div style={{ width: `${progress}%`, height: '100%', backgroundColor: Colors.primary, transition: 'width 0.25s ease' }} />
           </div>
         </div>
 
-        <div style={{ backgroundColor: Colors.card, borderRadius: Radius.xl, padding: Space.xl, boxShadow: '0 8px 24px rgba(0,0,0,0.08)' }}>
+        <form onSubmit={handleFormSubmit} noValidate style={{ backgroundColor: Colors.card, borderRadius: Radius.xl, padding: Space.xl, boxShadow: '0 8px 24px rgba(0,0,0,0.08)' }}>
           {step === 1 && (
             <>
               <h3 style={{ marginTop: 0, marginBottom: Space.md, color: Colors.textPrimary }}>Dados pessoais</h3>
-              <div style={wrapperStyle}><input placeholder="Nome completo" value={nome} onChange={e => setNome(e.target.value)} disabled={loading} style={inputStyle} /></div>
-              <div style={wrapperStyle}><input type="email" placeholder="Email" value={email} onChange={e => setEmail(e.target.value)} disabled={loading} style={inputStyle} /></div>
-              <div style={wrapperStyle}><input type="tel" inputMode="numeric" placeholder="CPF" value={cpf} onChange={e => setCpf(applyCpfMask(e.target.value))} disabled={loading} style={inputStyle} /></div>
+              <div className="focus-ring-wrap" style={wrapperStyle}><input autoComplete="name" placeholder="Nome completo" aria-label="Nome completo" aria-invalid={inv('nome')} value={nome} onChange={e => setNome(e.target.value)} disabled={loading} style={inputStyle} /></div>
+              <div className="focus-ring-wrap" style={wrapperStyle}><input type="email" autoComplete="email" placeholder="E-mail" aria-label="E-mail" aria-invalid={inv('email')} value={email} onChange={e => setEmail(e.target.value)} disabled={loading} style={inputStyle} /></div>
+              <div className="focus-ring-wrap" style={wrapperStyle}><input type="tel" inputMode="numeric" placeholder="CPF" aria-label="CPF" aria-invalid={inv('cpf')} value={cpf} onChange={e => setCpf(applyCpfMask(e.target.value))} disabled={loading} style={inputStyle} /></div>
 
               <div style={{ marginBottom: Space.lg }}>
                 <label style={{ fontSize: Font.sm, fontWeight: 700, color: Colors.textSecondary, display: 'block', marginBottom: Space.sm }}>Tipo de conta</label>
@@ -327,6 +329,7 @@ export default function SignupScreen() {
                   {(['PACIENTE', 'MEDICO'] as const).map(t => (
                     <button
                       key={t}
+                      type="button"
                       onClick={() => setTipo(t)}
                       disabled={loading}
                       style={{
@@ -341,7 +344,7 @@ export default function SignupScreen() {
                         cursor: 'pointer',
                       }}
                     >
-                      {t === 'PACIENTE' ? 'Paciente' : 'Medico'}
+                      {t === 'PACIENTE' ? 'Paciente' : 'Médico'}
                     </button>
                   ))}
                 </div>
@@ -352,10 +355,12 @@ export default function SignupScreen() {
           {step === 2 && (
             <>
               <h3 style={{ marginTop: 0, marginBottom: Space.md, color: Colors.textPrimary }}>Telefone</h3>
-              <div style={wrapperStyle}>
+              <div className="focus-ring-wrap" style={wrapperStyle}>
                 <input
                   type="tel"
+                  autoComplete="tel"
                   placeholder="WhatsApp / Telefone (ex: (11) 99999-9999)"
+                  aria-label="Telefone ou WhatsApp" aria-invalid={inv('telefone')}
                   value={telefone}
                   onChange={e => setTelefone(maskPhone(e.target.value))}
                   disabled={loading}
@@ -371,24 +376,26 @@ export default function SignupScreen() {
           {step === 3 && (
             <>
               <h3 style={{ marginTop: 0, marginBottom: Space.md, color: Colors.textPrimary }}>Credenciais</h3>
-              <div style={wrapperStyle}><input type="password" placeholder="Senha (min. 8, maiusc., minusc., numero, especial)" value={senha} onChange={e => setSenha(e.target.value)} disabled={loading} style={inputStyle} /></div>
-              <div style={wrapperStyle}><input type="password" placeholder="Confirmar senha" value={confirmaSenha} onChange={e => setConfirmaSenha(e.target.value)} disabled={loading} style={inputStyle} /></div>
+              <div className="focus-ring-wrap" style={wrapperStyle}><input type="password" autoComplete="new-password" placeholder="Senha (min. 8, maiúsc., minúsc., número, especial)" aria-label="Senha" aria-invalid={inv('senha')} value={senha} onChange={e => setSenha(e.target.value)} disabled={loading} style={inputStyle} /></div>
+              <div className="focus-ring-wrap" style={wrapperStyle}><input type="password" autoComplete="new-password" placeholder="Confirmar senha" aria-label="Confirmar senha" aria-invalid={inv('confirmaSenha')} value={confirmaSenha} onChange={e => setConfirmaSenha(e.target.value)} disabled={loading} style={inputStyle} /></div>
 
               {tipo === 'MEDICO' && (
                 <>
                   <label style={{ fontSize: Font.sm, fontWeight: 700, color: Colors.textSecondary, display: 'block', marginBottom: Space.sm }}>Dados Profissionais</label>
                   <div style={{ display: 'flex', gap: 8, marginBottom: Space.md + 2 }}>
-                    <div style={{ ...wrapperStyle, flex: 2, marginBottom: 0 }}>
-                      <input placeholder="Numero CRM" value={crm} onChange={e => setCrm(e.target.value.replace(/\D/g, ''))} disabled={loading} inputMode="numeric" style={inputStyle} />
+                    <div className="focus-ring-wrap" style={{ ...wrapperStyle, flex: 2, marginBottom: 0 }}>
+                      <input placeholder="Número CRM" aria-label="Número do CRM" aria-invalid={inv('crm')} value={crm} onChange={e => setCrm(e.target.value.replace(/\D/g, ''))} disabled={loading} inputMode="numeric" style={inputStyle} />
                     </div>
-                    <div style={{ ...wrapperStyle, flex: 1, marginBottom: 0 }}>
-                      <input placeholder="UF" value={crmUf} onChange={e => setCrmUf(e.target.value.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 2))} disabled={loading} maxLength={2} style={inputStyle} />
+                    <div className="focus-ring-wrap" style={{ ...wrapperStyle, flex: 1, marginBottom: 0 }}>
+                      <input placeholder="UF" aria-label="UF do CRM" aria-invalid={inv('crmUf')} value={crmUf} onChange={e => setCrmUf(e.target.value.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 2))} disabled={loading} maxLength={2} style={inputStyle} />
                     </div>
                   </div>
                   <label style={{ fontSize: Font.sm, fontWeight: 700, color: Colors.textSecondary, display: 'block', marginBottom: Space.sm }}>Carteirinha CRM (PDF)</label>
-                  <div style={{ ...wrapperStyle, padding: `${Space.md}px ${Space.lg}px` }}>
+                  <div className="focus-ring-wrap" style={{ ...wrapperStyle, padding: `${Space.md}px ${Space.lg}px` }}>
                     <input
                       type="file"
+                      aria-label="Carteirinha CRM (PDF)"
+                      aria-invalid={inv('crmPdf')}
                       accept="application/pdf"
                       onChange={handleCrmPdfChange}
                       disabled={loading}
@@ -396,7 +403,7 @@ export default function SignupScreen() {
                     />
                   </div>
                   <span style={{ fontSize: 12, color: Colors.textMuted, display: 'block', marginTop: -8, marginBottom: 12 }}>
-                    Envie um PDF de ate 5MB. A validacao do CRM sera automatica.
+                    Envie um PDF de até 5MB. A validação do CRM será automática.
                     {crmPdfNome ? ` Arquivo selecionado: ${crmPdfNome}` : ''}
                   </span>
                 </>
@@ -427,13 +434,14 @@ export default function SignupScreen() {
           )}
 
           {(stepError || signupError) && (
-            <div style={{ backgroundColor: '#FFEBEE', borderRadius: 12, padding: '10px 14px', marginTop: 12, marginBottom: 4, border: '1px solid #EF9A9A' }}>
-              <span style={{ fontSize: 14, color: '#C62828', fontWeight: 600 }} role="alert">{stepError || signupError}</span>
+            <div style={{ backgroundColor: Colors.errorLight, borderRadius: 12, padding: '10px 14px', marginTop: 12, marginBottom: 4, border: `1px solid ${Colors.error}` }}>
+              <span style={{ fontSize: 14, color: Colors.errorText, fontWeight: 600 }} role="alert">{stepError || signupError}</span>
             </div>
           )}
 
           <div style={{ display: 'flex', gap: 10, marginTop: Space.sm, position: 'sticky', bottom: 0, backgroundColor: Colors.card, paddingTop: 10, paddingBottom: 4 }}>
             <button
+              type="button"
               onClick={handleBack}
               disabled={loading || step === 1}
               style={{
@@ -453,7 +461,7 @@ export default function SignupScreen() {
 
             {step < 4 ? (
               <button
-                onClick={handleNext}
+                type="submit"
                 disabled={loading}
                 style={{
                   flex: 2,
@@ -470,7 +478,7 @@ export default function SignupScreen() {
               </button>
             ) : (
               <button
-                onClick={handleSignup}
+                type="submit"
                 disabled={loading}
                 style={{
                   flex: 2,
@@ -489,12 +497,12 @@ export default function SignupScreen() {
             )}
           </div>
 
-        </div>
+        </form>
 
         <div style={{ textAlign: 'center', marginTop: Space.xl }}>
           <span style={{ fontSize: Font.sm - 1, color: Colors.textSecondary }}>
-            Ja tem conta?{' '}
-            <span onClick={() => navigate('/login')} style={{ color: Colors.primary, fontWeight: 700, cursor: 'pointer' }}>Fazer login</span>
+            Já tem conta?{' '}
+            <button type="button" onClick={() => navigate('/login')} style={{ color: Colors.primary, fontWeight: 700, cursor: 'pointer', background: 'none', border: 'none', fontSize: Font.sm - 1 }}>Fazer login</button>
           </span>
         </div>
       </div>
