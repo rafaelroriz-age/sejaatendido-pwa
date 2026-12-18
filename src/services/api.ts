@@ -872,6 +872,12 @@ export async function definirEspecialidadesMedico(id: string, especialidades: st
   await api.patch(`/admin/medicos/${id}/especialidades`, { especialidades });
 }
 
+export type DisponibilidadeAdmin = { diaSemana: number; horaInicio: string; horaFim: string; duracaoSlot: number; ativo: boolean };
+
+export async function definirDisponibilidadeMedico(id: string, disponibilidades: DisponibilidadeAdmin[]): Promise<void> {
+  await api.patch(`/admin/medicos/${id}/disponibilidade`, { disponibilidades });
+}
+
 export async function rejeitarMedico(id: string, motivo: string): Promise<void> {
   await api.post(`/admin/medicos/${id}/recusar`, { motivo });
 }
