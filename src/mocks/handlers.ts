@@ -388,6 +388,9 @@ export const handlers = [
 
   http.get(`${BASE}/medicos`, () => HttpResponse.json({ medicos: MOCK_MEDICOS, total: MOCK_MEDICOS.length, page: 1 })),
 
+  // Perfil do próprio médico: precisa vir antes de /medicos/:id, que também casaria "me".
+  http.get(`${BASE}/medicos/me`, () => HttpResponse.json({ medico: { ...MOCK_MEDICOS[0], bio: 'Médico de demonstração.', valorConsulta: DEFAULT_CONSULTA_VALOR_CENTAVOS } })),
+
   http.get(`${BASE}/medicos/:id`, ({ params }) => {
     const found = MOCK_MEDICOS.find(m => m.id === params.id);
     return found
@@ -395,15 +398,16 @@ export const handlers = [
       : HttpResponse.json({ erro: 'Médico não encontrado' }, { status: 404 });
   }),
 
-  // Doctor own profile
-  http.get(`${BASE}/medicos/me`, () => HttpResponse.json({ medico: { ...MOCK_MEDICOS[0], bio: 'Médico de demonstração.', valorConsulta: DEFAULT_CONSULTA_VALOR_CENTAVOS, especialidade: 'Clínico Geral' } })),
   http.put(`${BASE}/medicos/me`, async ({ request }) => {
     const body = await request.json() as Record<string, unknown>;
     return HttpResponse.json({ medico: { ...MOCK_MEDICOS[0], ...body } });
   }),
   // Contrato dedicado (2026-08-04) para o valor da consulta cobrado do paciente.
   http.put(`${BASE}/medicos/me/perfil`, async ({ request }) => {
-    const body = await request.json() as { valorConsultaCentavos?: number };
+    const body = await request.json() as { valorConsultaCentavos?: number; especialidades?: string[] };
+    if (body.especialidades) {
+      MOCK_MEDICOS[0] = { ...MOCK_MEDICOS[0], especialidades: body.especialidades };
+    }
     if (typeof body.valorConsultaCentavos === 'number') {
       MOCK_MEDICOS[0] = { ...MOCK_MEDICOS[0], valorConsulta: body.valorConsultaCentavos } as typeof MOCK_MEDICOS[0];
     }
