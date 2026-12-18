@@ -57,7 +57,7 @@ function consulta(overrides: Record<string, unknown> = {}) {
     id: 'c1',
     status: 'ACEITA',
     dataHora: '2026-11-18T17:30:00.000Z',
-    meetLink: 'https://meet.jit.si/x',
+    meetLink: 'https://meet.google.com/x',
     pacienteNome: 'Ana',
     medico: { usuario: { nome: 'Dr. Teste' } },
     ...overrides,

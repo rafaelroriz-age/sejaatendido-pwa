@@ -120,7 +120,7 @@ describe('Chat - atalho de WhatsApp', () => {
       {
         id: 'consulta-3',
         status: 'ACEITA',
-        meetLink: 'https://meet.jit.si/consulta-3',
+        meetLink: 'https://meet.google.com/consulta-3',
         medico: { usuario: { telefone: '11933334444' } },
       },
     ]);
@@ -138,7 +138,7 @@ describe('Chat - atalho de WhatsApp', () => {
 
     await userEvent.click(btnReuniao);
 
-    expect(openSpy).toHaveBeenCalledWith('https://meet.jit.si/consulta-3', '_blank', 'noopener,noreferrer');
+    expect(openSpy).toHaveBeenCalledWith('https://meet.google.com/consulta-3', '_blank', 'noopener,noreferrer');
   });
 });
 

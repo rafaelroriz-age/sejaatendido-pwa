@@ -22,6 +22,7 @@ const Signup = lazy(() => import('./pages/Signup'));
 const HomeScreen = lazy(() => import('./pages/HomeScreen'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const DoctorDashboard = lazy(() => import('./pages/DoctorDashboard'));
+const EntrarConsulta = lazy(() => import('./pages/EntrarConsulta'));
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
 const AdminFraudReview = lazy(() => import('./pages/AdminFraudReview'));
 const AdminDenylist = lazy(() => import('./pages/AdminDenylist'));
@@ -221,6 +222,7 @@ export default function App() {
         <Route path="/payment" element={<ProtectedRoute allow={['PACIENTE']}><Payment /></ProtectedRoute>} />
         <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
         <Route path="/chat" element={<ProtectedRoute><Chat /></ProtectedRoute>} />
+        <Route path="/consulta/:id/entrar" element={<ProtectedRoute allow={['PACIENTE', 'MEDICO']}><EntrarConsulta /></ProtectedRoute>} />
         <Route path="/bank-details" element={<ProtectedRoute allow={['MEDICO', 'PACIENTE']}><BankDetails /></ProtectedRoute>} />
         <Route path="/notifications" element={<ProtectedRoute><NotificationPreferences /></ProtectedRoute>} />
         <Route path="/earnings" element={<ProtectedRoute allow={['MEDICO']}><Earnings /></ProtectedRoute>} />

@@ -18,6 +18,7 @@ import { Icon, IconName } from '../components/Icon';
 import { SkeletonCard } from '../components/Skeleton';
 import EmptyState from '../components/EmptyState';
 import ConsultaHojeCard from '../components/ConsultaHojeCard';
+import ReagendamentoCard from '../components/ReagendamentoCard';
 import { selecionarConsultaHoje } from '../utils/countdown';
 import { isFeatureEnabled } from '../config/featureFlags';
 
@@ -357,6 +358,9 @@ export default function Dashboard() {
                   Abrir chat da consulta
                 </button>
               </>
+            )}
+            {c.reagendamentoDisponivel && (
+              <ReagendamentoCard consultaId={c.id} onReagendada={() => loadData()} />
             )}
             {canCancel(c) && (
               <button

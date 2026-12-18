@@ -1,16 +1,16 @@
-import { normalizeCrmStatus } from '../utils/crmStatus';
+import { normalizeCrmStatus, readExplicitCrmStatus } from '../utils/crmStatus';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { formatStatusLabel } from '../utils/labels';
 import { getUser, User } from '../storage/localStorage';
 import { performLogout } from '../utils/logout';
-import { Consulta, fetchConsultasMedico, fetchCrmStatus, updateConsultaMedico } from '../services/api';
+import { Consulta, fetchConsultasMedico, fetchCrmStatus, fetchMedicoPerfil, fetchMinhaDisponibilidade, updateConsultaMedico } from '../services/api';
 import { showErrorAlert } from '../utils/errorHandler';
 import { confirmDialog } from '../utils/dialog';
 import { formatConsultaDate, formatConsultaTime, toSaoPauloYmd, todayIsoInSaoPaulo } from '../utils/datetime';
 import { isConsultaAceita, isConsultaConcluida, isConsultaPendente, podeFinalizarConsulta } from '../constants/consultaStatus';
-import { getConsultaEstado, linkIndisponivel, podeMostrarEntrada } from '../utils/consultaState';
-import { EntrarNaConsultaLink, EstadoConsulta, LinkIndisponivelBanner } from '../components/ConsultaConexao';
+import { getConsultaEstado, podeMostrarEntrada } from '../utils/consultaState';
+import { EntrarNaConsultaLink, EstadoConsulta, LinkDaSalaMedico } from '../components/ConsultaConexao';
 import Colors, { Font, Space, Radius, Gradients } from '../theme/colors';
 import Avatar from '../components/Avatar';
 import Badge from '../components/Badge';
@@ -27,7 +27,12 @@ export default function DoctorDashboard() {
   const [consultas, setConsultas] = useState<Consulta[]>([]);
   const [loading, setLoading] = useState(true);
   const [crmValidado, setCrmValidado] = useState<boolean | null>(null);
-  const [statusAprovacao, setStatusAprovacao] = useState<'PENDENTE' | 'APROVADO' | 'REJEITADO' | null>(null);
+  const [statusCrm, setStatusAprovacao] = useState<'PENDENTE' | 'APROVADO' | 'REJEITADO' | null>(null);
+  // O status de aprovação vem do perfil: GET /medicos/me/crm/status só traz a carteirinha.
+  const [statusPerfil, setStatusPerfil] = useState<'PENDENTE' | 'APROVADO' | 'REJEITADO' | null>(null);
+  const [faltaEspecialidade, setFaltaEspecialidade] = useState(false);
+  const [faltaAgenda, setFaltaAgenda] = useState(false);
+  const statusAprovacao = statusPerfil ?? statusCrm;
 
   async function loadConsultas() {
     try {
@@ -37,7 +42,21 @@ export default function DoctorDashboard() {
     }
   }
 
+  // O que impede o médico de aparecer na busca. Em caso de erro não mostra aviso (evita alarme falso).
+  async function loadVisibilidade() {
+    try {
+      const medico = await fetchMedicoPerfil();
+      setStatusPerfil(medico.aprovado === true ? 'APROVADO' : readExplicitCrmStatus(medico));
+      setFaltaEspecialidade(!medico.especialidades?.length);
+    } catch { /* aviso é opcional */ }
+    try {
+      const agenda = await fetchMinhaDisponibilidade();
+      setFaltaAgenda(!agenda.some(d => d.ativo));
+    } catch { /* aviso é opcional */ }
+  }
+
   useEffect(() => {
+    void loadVisibilidade();
     async function loadData() {
       setLoading(true);
       try {
@@ -90,9 +109,8 @@ export default function DoctorDashboard() {
       await updateConsultaMedico(id, acao);
       // Atualização otimista para feedback imediato...
       setConsultas(prev => prev.map(c => c.id === id ? { ...c, status: acao } : c));
-      // ...seguida de um refetch, pois ao aceitar (ACEITA) o backend gera
-      // automaticamente o meetLink (sala Jitsi) quando o médico não informa um
-      // manualmente — esse dado só existe depois da ação, não no patch otimista.
+      // ...seguida de um refetch para alinhar com o backend. O link da sala é do médico
+      // (2026-12-17): ele informa no campo "Link da videochamada" do card.
       void loadConsultas();
     } catch (error) {
       showErrorAlert(error, 'Erro ao atualizar consulta');
@@ -153,7 +171,25 @@ export default function DoctorDashboard() {
         </div>
       </div>
 
-      {(statusAprovacao === 'PENDENTE' || crmValidado === false) && (
+      {statusAprovacao !== 'REJEITADO' && (faltaEspecialidade || faltaAgenda) && (
+        <button
+          type="button"
+          data-testid="aviso-invisivel"
+          onClick={() => navigate(faltaEspecialidade ? '/profile' : '/doctor/schedule')}
+          style={{ margin: '12px 20px 0', backgroundColor: '#FFF3CD', border: '1px solid #FFC107', borderRadius: Radius.md, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', width: 'calc(100% - 40px)', textAlign: 'left', fontFamily: 'inherit' }}
+        >
+          <Icon name="alert-triangle" size={20} color="#856404" />
+          <div style={{ flex: 1 }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: '#856404' }}>Você ainda não aparece para os pacientes</div>
+            <div style={{ fontSize: 12, color: '#856404', marginTop: 2 }}>
+              Falta {[faltaEspecialidade && 'escolher a especialidade no Perfil', faltaAgenda && 'ativar dias na Agenda'].filter(Boolean).join(' e ')}. Toque aqui.
+            </div>
+          </div>
+          <Icon name="chevron-right" size={18} color="#856404" />
+        </button>
+      )}
+
+      {statusAprovacao !== 'APROVADO' && (statusAprovacao === 'PENDENTE' || crmValidado === false) && (
         <button
           type="button"
           onClick={() => navigate('/crm-validation')}
@@ -174,8 +210,10 @@ export default function DoctorDashboard() {
         >
           <Icon name="alert-triangle" size={20} color="#856404" />
           <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 14, fontWeight: 700, color: '#856404' }}>CRM não validado</div>
-            <div style={{ fontSize: 12, color: '#856404', marginTop: 2 }}>Valide sua carteirinha para receber pacientes. Toque aqui.</div>
+            <div style={{ fontSize: 14, fontWeight: 700, color: '#856404' }}>{crmValidado ? 'Aguardando aprovação' : 'CRM não validado'}</div>
+            <div style={{ fontSize: 12, color: '#856404', marginTop: 2 }}>
+              {crmValidado ? 'Carteirinha conferida. Falta o administrador aprovar seu cadastro.' : 'Valide sua carteirinha para receber pacientes. Toque aqui.'}
+            </div>
           </div>
           <Icon name="chevron-right" size={18} color="#856404" />
         </button>
@@ -233,7 +271,14 @@ export default function DoctorDashboard() {
             {estado.chave !== 'DESCONHECIDO' && <EstadoConsulta estado={estado} papel="medico" />}
             {/* FE-02: CTA único somente com link https válido em ACEITA/EM_ANDAMENTO. */}
             {mostrarEntrada && <EntrarNaConsultaLink meetLink={c.meetLink} cor={Colors.doctor} corTexto="#fff" consultaId={c.id} papel="medico" />}
-            {linkIndisponivel(c) && <LinkIndisponivelBanner consultaId={c.id} papel="medico" meetLink={c.meetLink} />}
+            {/* 2026-12-17: o médico cria a sala (Meet, Zoom, Teams) e informa o link aqui. */}
+            {(isConsultaPendente(c.status) || isConsultaAceita(c.status)) && (
+              <LinkDaSalaMedico
+                consultaId={c.id}
+                meetLink={c.meetLink}
+                onSalvo={(link) => setConsultas(prev => prev.map(x => x.id === c.id ? { ...x, meetLink: link } : x))}
+              />
+            )}
             <div style={{ display: 'flex', gap: 10, marginTop: Space.md }}>
               {(() => {
                 const isPending = isConsultaPendente(c.status);

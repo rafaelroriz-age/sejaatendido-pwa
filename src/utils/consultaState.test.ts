@@ -44,8 +44,9 @@ describe('getConsultaEstado (sejaatendido-pwa, FE-01/FE-02)', () => {
 
 describe('isMeetLinkValido', () => {
   it.each([
-    'https://meet.jit.si/SejaAtendido-abc123',
     '  https://meet.google.com/abc-defg-hij  ',
+    'https://us02web.zoom.us/j/123',
+    'https://teams.microsoft.com/l/meetup-join/x',
   ])('aceita %s', url => {
     expect(isMeetLinkValido(url)).toBe(true);
   });
@@ -54,6 +55,8 @@ describe('isMeetLinkValido', () => {
     '',
     '   ',
     'http://meet.jit.si/x',
+    'https://meet.jit.si/SejaAtendido-abc123',
+    'https://exemplo.com/sala',
     'javascript:alert(1)',
     'JavaScript:alert(1)',
     'data:text/html,<b>x</b>',
@@ -70,7 +73,7 @@ describe('isMeetLinkValido', () => {
 });
 
 describe('podeMostrarEntrada / linkIndisponivel', () => {
-  const https = 'https://meet.jit.si/x';
+  const https = 'https://meet.google.com/x';
   it('CTA apenas em ACEITA/EM_ANDAMENTO com link https', () => {
     expect(podeMostrarEntrada({ status: 'ACEITA', meetLink: https })).toBe(true);
     expect(podeMostrarEntrada({ status: 'EM_ANDAMENTO', meetLink: https })).toBe(true);

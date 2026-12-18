@@ -37,15 +37,15 @@ describe('consultaStatus helpers', () => {
 
   describe('podeEntrarNaConsulta', () => {
     it('permite entrar quando status é ACEITA e o meetLink já foi gerado', () => {
-      expect(podeEntrarNaConsulta({ status: 'ACEITA', meetLink: 'https://meet.jit.si/SejaAtendido-abc123' })).toBe(true);
+      expect(podeEntrarNaConsulta({ status: 'ACEITA', meetLink: 'https://meet.google.com/SejaAtendido-abc123' })).toBe(true);
     });
 
     it('permite entrar quando status é CONCLUIDA e o meetLink existe', () => {
-      expect(podeEntrarNaConsulta({ status: 'CONCLUIDA', meetLink: 'https://meet.jit.si/SejaAtendido-abc123' })).toBe(true);
+      expect(podeEntrarNaConsulta({ status: 'CONCLUIDA', meetLink: 'https://meet.google.com/SejaAtendido-abc123' })).toBe(true);
     });
 
     it('bloqueia quando a consulta ainda está PENDENTE, mesmo que meetLink exista', () => {
-      expect(podeEntrarNaConsulta({ status: 'PENDENTE', meetLink: 'https://meet.jit.si/SejaAtendido-abc123' })).toBe(false);
+      expect(podeEntrarNaConsulta({ status: 'PENDENTE', meetLink: 'https://meet.google.com/SejaAtendido-abc123' })).toBe(false);
     });
 
     it('bloqueia quando o meetLink ainda não foi gerado', () => {
@@ -54,8 +54,8 @@ describe('consultaStatus helpers', () => {
     });
 
     it('bloqueia para status cancelados/recusados', () => {
-      expect(podeEntrarNaConsulta({ status: 'CANCELADA', meetLink: 'https://meet.jit.si/SejaAtendido-abc123' })).toBe(false);
-      expect(podeEntrarNaConsulta({ status: 'RECUSADA', meetLink: 'https://meet.jit.si/SejaAtendido-abc123' })).toBe(false);
+      expect(podeEntrarNaConsulta({ status: 'CANCELADA', meetLink: 'https://meet.google.com/SejaAtendido-abc123' })).toBe(false);
+      expect(podeEntrarNaConsulta({ status: 'RECUSADA', meetLink: 'https://meet.google.com/SejaAtendido-abc123' })).toBe(false);
     });
   });
 });

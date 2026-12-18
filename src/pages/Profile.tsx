@@ -14,6 +14,7 @@ import Card from '../components/Card';
 import { Icon } from '../components/Icon';
 import BalanceCard from '../components/BalanceCard';
 import { useVoltar } from '../hooks/useVoltar';
+import { ESPECIALIDADES } from '../constants/especialidades';
 
 const MIN_VALOR_CONSULTA_CENTAVOS = 3000; // R$ 30,00
 const MAX_VALOR_CONSULTA_CENTAVOS = 150000; // R$ 1.500,00
@@ -46,6 +47,9 @@ export default function Profile() {
   const [telefone, setTelefone] = useState('');
   const [cpf, setCpf] = useState('');
   const [valorConsultaInput, setValorConsultaInput] = useState('');
+  // null = perfil do médico não carregou: não exige nem sobrescreve a especialidade.
+  const [especialidadesSalvas, setEspecialidadesSalvas] = useState<string[] | null>(null);
+  const [especialidade, setEspecialidade] = useState('');
 
   const [changingPassword, setChangingPassword] = useState(false);
   const [senhaAtual, setSenhaAtual] = useState('');
@@ -78,6 +82,8 @@ export default function Profile() {
             try {
               const medico = await fetchMedicoPerfil();
               setValorConsultaInput(formatCentavosToBrlInput(medico.valorConsulta));
+              setEspecialidadesSalvas(medico.especialidades ?? []);
+              setEspecialidade(medico.especialidades?.[0] ?? '');
             } catch {
               setValorConsultaInput('');
             }
@@ -101,6 +107,10 @@ export default function Profile() {
 
     let valorConsultaCentavos: number | undefined;
     if (user?.tipo === 'MEDICO') {
+      if (especialidadesSalvas !== null && !especialidade) {
+        setSaveError('Escolha sua especialidade. Sem ela você não aparece para os pacientes.');
+        return;
+      }
       const parsed = parseBrlInputToCentavos(valorConsultaInput);
       if (parsed === null) {
         setSaveError('Informe um valor de consulta válido. Exemplo: 150,00');
@@ -117,7 +127,12 @@ export default function Profile() {
     try {
       const updated = await savePerfil({ nome: nome.trim(), cpf: user?.tipo === 'PACIENTE' ? cpf.replace(/\D/g, '') || undefined : undefined, telefone: telefone.replace(/\D/g, '') || undefined });
       if (user?.tipo === 'MEDICO' && valorConsultaCentavos !== undefined) {
-        await updateMedicoPerfil({ valorConsulta: valorConsultaCentavos });
+        // Só envia a especialidade quando muda; as demais já cadastradas são mantidas.
+        const especialidades = especialidadesSalvas !== null && especialidade !== (especialidadesSalvas[0] ?? '')
+          ? [especialidade, ...especialidadesSalvas.slice(1).filter(e => e !== especialidade)]
+          : undefined;
+        await updateMedicoPerfil({ valorConsulta: valorConsultaCentavos, ...(especialidades ? { especialidades } : {}) });
+        if (especialidades) setEspecialidadesSalvas(especialidades);
       }
       const updatedUser: User = {
         id: updated.id,
@@ -234,6 +249,27 @@ export default function Profile() {
               />
               {!editing && !cpf && (
                 <span style={{ fontSize: 12, color: Colors.textMuted, marginTop: 6, display: 'block' }}>CPF não cadastrado</span>
+              )}
+            </div>
+          )}
+          {user?.tipo === 'MEDICO' && especialidadesSalvas !== null && (
+            <div style={{ marginBottom: 16 }}>
+              <label htmlFor="perfil-especialidade" style={labelStyle}>Especialidade</label>
+              <select
+                id="perfil-especialidade"
+                value={especialidade}
+                onChange={e => setEspecialidade(e.target.value)}
+                disabled={!editing}
+                style={{ ...inputStyle, color: editing ? Colors.textPrimary : Colors.textSecondary }}
+              >
+                <option value="" disabled>Escolha sua especialidade</option>
+                {especialidade && !ESPECIALIDADES.includes(especialidade) && <option value={especialidade}>{especialidade}</option>}
+                {ESPECIALIDADES.map(e => <option key={e} value={e}>{e}</option>)}
+              </select>
+              {especialidadesSalvas.length === 0 && (
+                <span style={{ fontSize: 12, color: Colors.errorText, marginTop: 6, display: 'block', fontWeight: 600 }}>
+                  Sem especialidade você não aparece para os pacientes. Toque em Editar, escolha e salve.
+                </span>
               )}
             </div>
           )}

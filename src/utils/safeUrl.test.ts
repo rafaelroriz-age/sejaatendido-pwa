@@ -3,7 +3,7 @@ import { openExternal, safeExternalUrl } from './safeUrl';
 
 describe('safeExternalUrl', () => {
   it('aceita https e http', () => {
-    expect(safeExternalUrl('https://meet.jit.si/sala-123')).toBe('https://meet.jit.si/sala-123');
+    expect(safeExternalUrl('https://meet.google.com/sala-123')).toBe('https://meet.google.com/sala-123');
     expect(safeExternalUrl(' http://exemplo.com/a ')).toBe('http://exemplo.com/a');
   });
 

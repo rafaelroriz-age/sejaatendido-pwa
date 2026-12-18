@@ -10,7 +10,7 @@ import { CODIGO_LINK_INDISPONIVEL, MENSAGEM_LINK_INDISPONIVEL } from '../utils/c
 const openExternal = vi.fn();
 vi.mock('../utils/safeUrl', () => ({ openExternal: (url: string) => openExternal(url) }));
 
-const LINK = 'https://meet.jit.si/SejaAtendido-abc123';
+const LINK = 'https://meet.google.com/SejaAtendido-abc123';
 
 let eventos: TelemetryDetail[];
 const listener = (e: Event) => eventos.push((e as CustomEvent<TelemetryDetail>).detail);
