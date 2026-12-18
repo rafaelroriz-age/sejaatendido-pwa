@@ -451,24 +451,14 @@ export async function fetchMedicoPerfil(): Promise<Medico> {
   return normalizeMedico(r.data?.medico ?? r.data);
 }
 
-// Contrato do valor da consulta (2026-08-04): o backend passou a expor um endpoint
-// dedicado para o valor cobrado do paciente, em centavos (`valorConsultaCentavos`).
-// Demais campos de perfil do medico continuam em PUT /medicos/me.
-export async function updateMedicoPerfil(data: { especialidade?: string; bio?: string; valorConsulta?: number; fotoPerfil?: string }): Promise<Medico> {
-  const { valorConsulta, ...outrosCampos } = data;
-  let medico: Medico | undefined;
-
-  if (Object.keys(outrosCampos).length > 0) {
-    const r = await api.put('/medicos/me', outrosCampos);
-    medico = normalizeMedico(r.data?.medico ?? r.data);
-  }
-
-  if (typeof valorConsulta === 'number') {
-    const r = await api.put('/medicos/me/perfil', { valorConsultaCentavos: valorConsulta });
-    medico = normalizeMedico(r.data?.medico ?? r.data);
-  }
-
-  return medico ?? (await fetchMedicoPerfil());
+// Perfil profissional do médico: especialidades e valor da consulta (centavos). A única
+// rota de escrita do backend é PUT /medicos/me/perfil (não existe PUT /medicos/me).
+export async function updateMedicoPerfil(data: { especialidades?: string[]; valorConsulta?: number }): Promise<Medico> {
+  const r = await api.put('/medicos/me/perfil', {
+    ...(data.especialidades ? { especialidades: data.especialidades } : {}),
+    ...(typeof data.valorConsulta === 'number' ? { valorConsultaCentavos: data.valorConsulta } : {}),
+  });
+  return normalizeMedico(r.data?.medico ?? r.data);
 }
 
 export interface SlotsResponse {

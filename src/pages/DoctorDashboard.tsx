@@ -1,10 +1,10 @@
-import { normalizeCrmStatus } from '../utils/crmStatus';
+import { normalizeCrmStatus, readExplicitCrmStatus } from '../utils/crmStatus';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { formatStatusLabel } from '../utils/labels';
 import { getUser, User } from '../storage/localStorage';
 import { performLogout } from '../utils/logout';
-import { Consulta, fetchConsultasMedico, fetchCrmStatus, updateConsultaMedico } from '../services/api';
+import { Consulta, fetchConsultasMedico, fetchCrmStatus, fetchMedicoPerfil, fetchMinhaDisponibilidade, updateConsultaMedico } from '../services/api';
 import { showErrorAlert } from '../utils/errorHandler';
 import { confirmDialog } from '../utils/dialog';
 import { formatConsultaDate, formatConsultaTime, toSaoPauloYmd, todayIsoInSaoPaulo } from '../utils/datetime';
@@ -27,7 +27,12 @@ export default function DoctorDashboard() {
   const [consultas, setConsultas] = useState<Consulta[]>([]);
   const [loading, setLoading] = useState(true);
   const [crmValidado, setCrmValidado] = useState<boolean | null>(null);
-  const [statusAprovacao, setStatusAprovacao] = useState<'PENDENTE' | 'APROVADO' | 'REJEITADO' | null>(null);
+  const [statusCrm, setStatusAprovacao] = useState<'PENDENTE' | 'APROVADO' | 'REJEITADO' | null>(null);
+  // O status de aprovação vem do perfil: GET /medicos/me/crm/status só traz a carteirinha.
+  const [statusPerfil, setStatusPerfil] = useState<'PENDENTE' | 'APROVADO' | 'REJEITADO' | null>(null);
+  const [faltaEspecialidade, setFaltaEspecialidade] = useState(false);
+  const [faltaAgenda, setFaltaAgenda] = useState(false);
+  const statusAprovacao = statusPerfil ?? statusCrm;
 
   async function loadConsultas() {
     try {
@@ -37,7 +42,21 @@ export default function DoctorDashboard() {
     }
   }
 
+  // O que impede o médico de aparecer na busca. Em caso de erro não mostra aviso (evita alarme falso).
+  async function loadVisibilidade() {
+    try {
+      const medico = await fetchMedicoPerfil();
+      setStatusPerfil(medico.aprovado === true ? 'APROVADO' : readExplicitCrmStatus(medico));
+      setFaltaEspecialidade(!medico.especialidades?.length);
+    } catch { /* aviso é opcional */ }
+    try {
+      const agenda = await fetchMinhaDisponibilidade();
+      setFaltaAgenda(!agenda.some(d => d.ativo));
+    } catch { /* aviso é opcional */ }
+  }
+
   useEffect(() => {
+    void loadVisibilidade();
     async function loadData() {
       setLoading(true);
       try {
@@ -152,7 +171,25 @@ export default function DoctorDashboard() {
         </div>
       </div>
 
-      {(statusAprovacao === 'PENDENTE' || crmValidado === false) && (
+      {statusAprovacao !== 'REJEITADO' && (faltaEspecialidade || faltaAgenda) && (
+        <button
+          type="button"
+          data-testid="aviso-invisivel"
+          onClick={() => navigate(faltaEspecialidade ? '/profile' : '/doctor/schedule')}
+          style={{ margin: '12px 20px 0', backgroundColor: '#FFF3CD', border: '1px solid #FFC107', borderRadius: Radius.md, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', width: 'calc(100% - 40px)', textAlign: 'left', fontFamily: 'inherit' }}
+        >
+          <Icon name="alert-triangle" size={20} color="#856404" />
+          <div style={{ flex: 1 }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: '#856404' }}>Você ainda não aparece para os pacientes</div>
+            <div style={{ fontSize: 12, color: '#856404', marginTop: 2 }}>
+              Falta {[faltaEspecialidade && 'escolher a especialidade no Perfil', faltaAgenda && 'ativar dias na Agenda'].filter(Boolean).join(' e ')}. Toque aqui.
+            </div>
+          </div>
+          <Icon name="chevron-right" size={18} color="#856404" />
+        </button>
+      )}
+
+      {statusAprovacao !== 'APROVADO' && (statusAprovacao === 'PENDENTE' || crmValidado === false) && (
         <button
           type="button"
           onClick={() => navigate('/crm-validation')}
@@ -173,8 +210,10 @@ export default function DoctorDashboard() {
         >
           <Icon name="alert-triangle" size={20} color="#856404" />
           <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 14, fontWeight: 700, color: '#856404' }}>CRM não validado</div>
-            <div style={{ fontSize: 12, color: '#856404', marginTop: 2 }}>Valide sua carteirinha para receber pacientes. Toque aqui.</div>
+            <div style={{ fontSize: 14, fontWeight: 700, color: '#856404' }}>{crmValidado ? 'Aguardando aprovação' : 'CRM não validado'}</div>
+            <div style={{ fontSize: 12, color: '#856404', marginTop: 2 }}>
+              {crmValidado ? 'Carteirinha conferida. Falta o administrador aprovar seu cadastro.' : 'Valide sua carteirinha para receber pacientes. Toque aqui.'}
+            </div>
           </div>
           <Icon name="chevron-right" size={18} color="#856404" />
         </button>

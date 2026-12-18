@@ -285,6 +285,8 @@ export class MockApi {
         if (consulta.status === 'ACEITA' && !consulta.meetLink) consulta.meetLink = `https://meet.jit.si/sejaatendido-${consulta.id}`;
         return ok({ consulta });
       }],
+      ['GET', /^\/medicos\/me$/, () => ok({ ...this.medico, status: 'APROVADO', aprovado: true, especialidades: ['Clínica Geral'] })],
+      ['GET', /^\/medicos\/me\/disponibilidade$/, () => ok([{ diaSemana: 1, horaInicio: '08:00', horaFim: '18:00', duracaoSlot: 60, ativo: true }])],
       ['GET', /^\/medicos\/me\/crm\/status$/, () => ok({ crmCartaoValidado: true, status: 'APROVADO', crmNumero: this.medico.crmNumero, crmUf: this.medico.crmUf })],
 
       // ── Admin ────────────────────────────────────────────────────────────

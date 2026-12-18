@@ -173,6 +173,12 @@ export default function BookAppointment() {
       dataHora = iso;
     }
 
+    const motivoLimpo = motivo.trim();
+    if (motivoLimpo && motivoLimpo.length < 3) {
+      await alertDialog('Descreva o motivo com pelo menos 3 letras ou deixe o campo em branco.');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const candidateIds = getMedicoCandidateIds(selectedMedico);
@@ -181,7 +187,7 @@ export default function BookAppointment() {
 
       for (const medicoId of candidateIds) {
         try {
-          consulta = await createConsulta({ medicoId, dataHora, sintomas: motivo || 'Consulta geral' });
+          consulta = await createConsulta({ medicoId, dataHora, sintomas: motivoLimpo || 'Consulta geral' });
           break;
         } catch (error) {
           lastError = error;
