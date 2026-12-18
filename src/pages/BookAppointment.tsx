@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { fetchMedicos, createConsulta, fetchDisponibilidadeMedico, fetchMinhasConsultas, Medico } from '../services/api';
+import { fetchMedicos, createConsulta, fetchDisponibilidadeMedico, fetchMinhasConsultas, fetchPerfil, Medico } from '../services/api';
 import { showErrorAlert } from '../utils/errorHandler';
 import { alertDialog } from '../utils/dialog';
 import { formatConsultaTime, buildSaoPauloIso, todayIsoInSaoPaulo, addDaysYmd, weekdayIndexOfYmd } from '../utils/datetime';
@@ -94,6 +94,10 @@ export default function BookAppointment() {
   const [availabilityLoading, setAvailabilityLoading] = useState(false);
   const [availabilityError, setAvailabilityError] = useState(false);
   const [medicosLoadError, setMedicosLoadError] = useState(false);
+  // Dados que faltam no cadastro do paciente para a consulta funcionar de ponta a ponta:
+  // CPF (o Pix do ASAAS não é criado sem ele) e celular (avisos por WhatsApp). Falha ao ler
+  // o perfil não bloqueia o agendamento.
+  const [cadastroFaltando, setCadastroFaltando] = useState<string[]>([]);
 
   const dates = nextSevenDaysSaoPaulo();
 
@@ -108,6 +112,21 @@ export default function BookAppointment() {
   useEffect(() => {
     loadMedicos();
   }, [loadMedicos]);
+
+  useEffect(() => {
+    let ativo = true;
+    Promise.resolve()
+      .then(() => fetchPerfil())
+      .then((perfil) => {
+        if (!ativo || !perfil) return;
+        const falta: string[] = [];
+        if (String(perfil.cpf ?? '').replace(/\D/g, '').length !== 11) falta.push('CPF');
+        if (String(perfil.telefone ?? '').replace(/\D/g, '').length < 10) falta.push('celular com DDD');
+        setCadastroFaltando(falta);
+      })
+      .catch(() => { /* sem perfil: o backend e a tela de pagamento ainda orientam */ });
+    return () => { ativo = false; };
+  }, []);
 
   useEffect(() => {
     async function loadDisponibilidade() {
@@ -150,6 +169,11 @@ export default function BookAppointment() {
   async function handleConfirm() {
     // Guarda extra contra clique duplo/concorrência, além do `disabled` do botão.
     if (submitting) return;
+    if (cadastroFaltando.length > 0) {
+      await alertDialog(`Antes de agendar, complete seu cadastro no Perfil: ${cadastroFaltando.join(' e ')}.`);
+      navigate('/profile');
+      return;
+    }
     if (!selectedMedico || !selectedDate || !selectedTime) { await alertDialog('Selecione médico, data e horário'); return; }
     if (availabilityError) {
       await alertDialog('Não foi possível validar a disponibilidade do médico. Tente novamente em instantes.');
@@ -303,6 +327,19 @@ export default function BookAppointment() {
       </div>
 
       <div style={{ padding: 20 }}>
+        {cadastroFaltando.length > 0 && (
+          <button
+            type="button"
+            data-testid="cadastro-incompleto"
+            onClick={() => navigate('/profile')}
+            style={{ width: '100%', textAlign: 'left', backgroundColor: '#FFF3CD', border: '1px solid #FFC107', borderRadius: Radius.md, padding: '12px 16px', cursor: 'pointer', fontFamily: 'inherit', marginTop: Space.md }}
+          >
+            <div style={{ fontSize: 14, fontWeight: 700, color: '#856404' }}>Complete seu cadastro para agendar</div>
+            <div style={{ fontSize: 12, color: '#856404', marginTop: 2 }}>
+              Falta {cadastroFaltando.join(' e ')} no Perfil. O CPF é exigido para o pagamento por Pix e o celular para os avisos da consulta. Toque aqui.
+            </div>
+          </button>
+        )}
         <h4 style={{ fontSize: Font.md + 1, fontWeight: 800, color: Colors.textPrimary, marginTop: Space.lg, marginBottom: Space.md, letterSpacing: -0.3 }}>Escolha o Médico</h4>
         {medicosLoadError ? (
           <div role="alert" data-testid="erro-medicos" style={{ fontSize: 13, color: Colors.error, marginBottom: 12, display: 'flex', alignItems: 'center', gap: 10 }}>

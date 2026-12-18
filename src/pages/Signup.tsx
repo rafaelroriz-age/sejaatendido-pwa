@@ -112,8 +112,12 @@ export default function SignupScreen() {
       if (rawCpf && !isValidCpf(rawCpf)) {
         return fail('cpf', 'CPF inválido. Verifique os dígitos.');
       }
-      if (tipo === 'MEDICO' && !rawCpf) {
-        return fail('cpf', 'informe um CPF válido (11 dígitos).');
+      // CPF obrigatório para todos: o médico por exigência do cadastro e o paciente porque o
+      // pagamento por Pix (ASAAS) não é criado sem CPF.
+      if (!rawCpf) {
+        return fail('cpf', tipo === 'MEDICO'
+          ? 'informe um CPF válido (11 dígitos).'
+          : 'informe seu CPF (11 dígitos). Ele é exigido para o pagamento por Pix.');
       }
       return true;
     }

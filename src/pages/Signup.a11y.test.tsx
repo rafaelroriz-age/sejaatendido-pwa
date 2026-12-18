@@ -41,7 +41,7 @@ describe('Signup · acessibilidade (sugestoes-interface-ui 3)', () => {
 
   it('Enter envia o passo (form submit) e avança uma única vez', () => {
     renderTela();
-    type('Nome completo', 'Ana'); type('E-mail', 'a@b.com');
+    type('Nome completo', 'Ana'); type('E-mail', 'a@b.com'); type('CPF', '52998224725');
     fireEvent.submit(screen.getByLabelText('Nome completo').closest('form')!);
     expect(screen.getByLabelText('Telefone ou WhatsApp')).toBeTruthy();
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('2');
@@ -63,6 +63,11 @@ describe('Signup · acessibilidade (sugestoes-interface-ui 3)', () => {
     expect(screen.getByLabelText('CPF').getAttribute('aria-invalid')).toBe('true');
     type('CPF', '');
     next();
+    // 2026-12-18: CPF obrigatório também para o paciente (o Pix do ASAAS exige).
+    expect(screen.getByRole('alert').textContent).toContain('Passo 1: informe seu CPF');
+    expect(screen.getByLabelText('CPF').getAttribute('aria-invalid')).toBe('true');
+    type('CPF', '52998224725');
+    next();
     next();
     expect(screen.getByRole('alert').textContent).toContain('Passo 2:');
     expect(screen.getByLabelText('Telefone ou WhatsApp').getAttribute('aria-invalid')).toBe('true');
@@ -70,7 +75,7 @@ describe('Signup · acessibilidade (sugestoes-interface-ui 3)', () => {
 
   it('senhas diferentes: Passo 3 e confirmação marcada; nada é enviado', () => {
     renderTela();
-    type('Nome completo', 'Ana'); type('E-mail', 'a@b.com'); next();
+    type('Nome completo', 'Ana'); type('E-mail', 'a@b.com'); type('CPF', '52998224725'); next();
     type('Telefone ou WhatsApp', '11999998888'); next();
     type('Senha', 'Abcdef1!'); type('Confirmar senha', 'outra');
     next();

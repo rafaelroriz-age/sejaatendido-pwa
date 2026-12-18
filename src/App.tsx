@@ -11,6 +11,7 @@ import Colors from './theme/colors';
 import Toast from './components/Toast';
 import ErrorBoundary from './components/ErrorBoundary';
 import { roleHome, type Role } from './utils/roleHome';
+import { guardarRetornoAposLogin } from './utils/retornoAposLogin';
 
 // Critical path — load eagerly
 import LoginScreen from './pages/LoginScreen';
@@ -91,6 +92,7 @@ function ProtectedRoute({
   allow?: Role[];
   children: React.ReactElement;
 }) {
+  const location = useLocation();
   const [loading, setLoading] = useState(true);
   const [role, setRole] = useState<Role | null>(null);
 
@@ -119,7 +121,11 @@ function ProtectedRoute({
     );
   }
 
-  if (!role) return <Navigate to="/login" replace />;
+  if (!role) {
+    // Link de consulta vindo do e-mail/WhatsApp: volta para ele depois do login (registra a presença).
+    guardarRetornoAposLogin(location.pathname);
+    return <Navigate to="/login" replace />;
+  }
   if (allow && !allow.includes(role)) return <Navigate to={roleHome(role)} replace />;
   return children;
 }
