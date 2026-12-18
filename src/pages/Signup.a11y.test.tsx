@@ -34,7 +34,7 @@ describe('Signup · acessibilidade (sugestoes-interface-ui 3)', () => {
     expect(screen.getByLabelText('Telefone ou WhatsApp')).toBeTruthy();
     type('Telefone ou WhatsApp', '11999998888');
     next();
-    ['Senha', 'Confirmar senha', 'Número do CRM', 'UF do CRM', 'Carteirinha CRM (PDF)']
+    ['Senha', 'Confirmar senha', 'Número do CRM', 'UF do CRM', 'Especialidade', 'Carteirinha CRM (PDF)']
       .forEach(l => expect(screen.getByLabelText(l)).toBeTruthy());
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('3');
   });

@@ -158,6 +158,7 @@ export interface RegisterRequest {
   crmNumero?: string;
   crmUf?: string;
   crm?: string;
+  especialidade?: string;
   crmCartaoPdfNome?: string;
   crmCartaoPdfBase64?: string;
   crmCartaoPdfMimeType?: 'application/pdf' | string;

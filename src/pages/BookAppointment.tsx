@@ -85,6 +85,7 @@ export default function BookAppointment() {
   const voltar = useVoltar();
   const [medicos, setMedicos] = useState<Medico[]>([]);
   const [selectedMedico, setSelectedMedico] = useState<Medico | null>(null);
+  const [especialidadeSel, setEspecialidadeSel] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
   const [availableSlots, setAvailableSlots] = useState<string[]>([]);
@@ -290,7 +291,21 @@ export default function BookAppointment() {
   if (loading) return <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '100vh', backgroundColor: Colors.bg }}><div className="spinner--primary spinner" /><p style={{ marginTop: 12, color: Colors.textSecondary }}>Carregando médicos...</p></div>;
 
   const currentStep = selectedMedico ? (selectedDate && selectedTime ? 3 : 2) : 1;
-  const medicosVisiveis = medicos.filter(m => !isMedicoDeTeste(m));
+  const todosVisiveis = medicos.filter(m => !isMedicoDeTeste(m));
+  // Especialidade primeiro: o paciente escolhe a especialidade e só então vê os médicos dela.
+  // Médico antigo sem especialidade vale como Clínica Geral (igual ao backend).
+  const especialidadesDoMedico = (m: Medico): string[] => {
+    const lista = (m.especialidades?.length ? m.especialidades : m.especialidade ? [m.especialidade] : [])
+      .map(e => e.trim()).filter(Boolean);
+    return lista.length ? lista : ['Clínica Geral'];
+  };
+  const especialidadesDisponiveis = Array.from(new Set(todosVisiveis.flatMap(especialidadesDoMedico)))
+    .sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  // Só uma especialidade na lista: não há o que escolher, segue direto para os médicos.
+  const especialidadeAtiva = especialidadeSel ?? (especialidadesDisponiveis.length === 1 ? especialidadesDisponiveis[0] : null);
+  const medicosVisiveis = especialidadeAtiva
+    ? todosVisiveis.filter(m => especialidadesDoMedico(m).includes(especialidadeAtiva))
+    : [];
 
   return (
     <div style={{ minHeight: '100vh', backgroundColor: Colors.bg }}>
@@ -340,13 +355,35 @@ export default function BookAppointment() {
             </div>
           </button>
         )}
+        {!medicosLoadError && especialidadesDisponiveis.length > 1 && (
+          <>
+            <h4 style={{ fontSize: Font.md + 1, fontWeight: 800, color: Colors.textPrimary, marginTop: Space.lg, marginBottom: Space.md, letterSpacing: -0.3 }}>Escolha a Especialidade</h4>
+            <div role="group" aria-label="Especialidade" style={{ display: 'flex', gap: Space.sm, flexWrap: 'wrap', marginBottom: Space.md }}>
+              {especialidadesDisponiveis.map(e => {
+                const sel = especialidadeAtiva === e;
+                return (
+                  <button key={e} type="button" data-testid={`especialidade-option-${e}`} aria-pressed={sel}
+                    onClick={() => { setEspecialidadeSel(e); setSelectedMedico(null); setSelectedDate(null); setSelectedTime(null); }}
+                    style={{ padding: '8px 14px', borderRadius: Radius.lg, border: `2px solid ${sel ? Colors.primary : Colors.border}`, backgroundColor: sel ? Colors.primary : Colors.card, color: sel ? '#fff' : Colors.textPrimary, fontWeight: 700, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit' }}
+                  >{e}</button>
+                );
+              })}
+            </div>
+          </>
+        )}
+        {(especialidadeAtiva || medicosLoadError || todosVisiveis.length === 0) && (
         <h4 style={{ fontSize: Font.md + 1, fontWeight: 800, color: Colors.textPrimary, marginTop: Space.lg, marginBottom: Space.md, letterSpacing: -0.3 }}>Escolha o Médico</h4>
+        )}
         {medicosLoadError ? (
           <div role="alert" data-testid="erro-medicos" style={{ fontSize: 13, color: Colors.error, marginBottom: 12, display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={{ flex: 1 }}>Não foi possível carregar a lista de médicos. Volte e tente novamente em instantes.</span>
             <button type="button" onClick={() => { loadMedicos(); }} style={{ backgroundColor: Colors.error, color: '#fff', border: 'none', borderRadius: Radius.sm, padding: '6px 12px', fontWeight: 700, fontSize: 12, cursor: 'pointer', flexShrink: 0 }}>
               Tentar novamente
             </button>
+          </div>
+        ) : !especialidadeAtiva && todosVisiveis.length > 0 ? (
+          <div data-testid="escolha-especialidade" role="status" style={{ fontSize: 13, color: Colors.textMuted, marginBottom: 12 }}>
+            Escolha a especialidade para ver os médicos disponíveis.
           </div>
         ) : medicosVisiveis.length === 0 ? (
           <div data-testid="sem-medicos" role="status" style={{ fontSize: 13, color: Colors.textMuted, marginBottom: 12 }}>
@@ -363,7 +400,7 @@ export default function BookAppointment() {
               >
                 <Avatar name={nomeMedico} size={52} color={sel ? Colors.primary : Colors.textMuted} style={{ margin: '0 auto' }} />
                 <div style={{ fontSize: Font.xs + 1, fontWeight: 700, color: sel ? Colors.primary : Colors.textPrimary, marginTop: Space.sm, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Dr(a). {nomeMedico}</div>
-                <div style={{ fontSize: 12, color: sel ? Colors.primaryDark : Colors.textSecondary, marginTop: 2 }}>{m.especialidades?.[0] || m.especialidade || 'Clínico Geral'}</div>
+                <div style={{ fontSize: 12, color: sel ? Colors.primaryDark : Colors.textSecondary, marginTop: 2 }}>{especialidadesDoMedico(m)[0]}</div>
                 <div style={{ fontSize: 12, color: sel ? Colors.primaryDark : Colors.textSecondary, marginTop: 2, fontWeight: 700 }}>
                   Consulta: {formatCurrencyCentavos(m.valorConsulta)}
                 </div>
