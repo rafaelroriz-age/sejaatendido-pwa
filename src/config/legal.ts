@@ -1,9 +1,10 @@
-export const LEGAL_TERMS_VERSION = 'v2';
+export const LEGAL_TERMS_VERSION = 'v3';
 export const LEGAL_PRIVACY_VERSION = 'v2';
 
-// Data de vigência da v2 (dado de saúde, operadores, cancelamento e emergência).
-// Atualizar se a data real de publicação for diferente.
-export const LEGAL_EFFECTIVE_DATE = '09/12/2026';
+// Termos v3 (2026-12-17): a sala de videochamada é criada e informada pelo profissional, que
+// responde por ela. A Política de Privacidade segue na v2. Atualizar se a publicação for em outra data.
+export const LEGAL_EFFECTIVE_DATE = '17/12/2026';
+export const LEGAL_PRIVACY_EFFECTIVE_DATE = '09/12/2026';
 
 export const LEGAL_CONTROLLER = {
   // Razão social confirmada via Cartão CNPJ (raiz 65.773.915) em 2026-07-24.

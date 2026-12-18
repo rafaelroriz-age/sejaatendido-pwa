@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Colors, { Font, Radius, Space } from '../theme/colors';
-import { LEGAL_CONTROLLER, LEGAL_EFFECTIVE_DATE, LEGAL_PRIVACY_VERSION } from '../config/legal';
+import { LEGAL_CONTROLLER, LEGAL_PRIVACY_EFFECTIVE_DATE, LEGAL_PRIVACY_VERSION } from '../config/legal';
 import { sendFrontendTelemetryEvent } from '../services/api';
 import { useVoltar } from '../hooks/useVoltar';
 
@@ -47,7 +47,7 @@ export default function PrivacyPolicy() {
         <div style={cardStyle}>
           <h1 style={{ marginTop: 0, marginBottom: 8, color: Colors.textPrimary, fontSize: Font.xl, fontWeight: 800 }}>Política de Privacidade - SejaAtendido</h1>
           <p style={{ ...paragraphStyle, marginBottom: 4 }}><strong>Versão:</strong> {LEGAL_PRIVACY_VERSION}</p>
-          <p style={{ ...paragraphStyle, marginBottom: Space.md }}><strong>Data de vigência:</strong> {LEGAL_EFFECTIVE_DATE}</p>
+          <p style={{ ...paragraphStyle, marginBottom: Space.md }}><strong>Data de vigência:</strong> {LEGAL_PRIVACY_EFFECTIVE_DATE}</p>
 
           <div style={{ marginTop: Space.xl }}>
             <Section title="1. Quem controla seus dados">

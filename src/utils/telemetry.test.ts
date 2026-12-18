@@ -9,7 +9,7 @@ import {
 
 // FE-05 (sejaatendido-pwa, SA64): telemetria local, sem rede e sem PII.
 
-const MEET = 'https://meet.jit.si/SejaAtendido-abc123';
+const MEET = 'https://meet.google.com/SejaAtendido-abc123';
 
 function capturar() {
   const eventos: TelemetryDetail[] = [];

@@ -1,4 +1,5 @@
-import { useEffect, useRef, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
+import { informarLinkSala, registrarPresenca } from '../services/api';
 import Colors, { Font, Radius, Space } from '../theme/colors';
 import { LEGAL_CONTROLLER } from '../config/legal';
 import { openExternal } from '../utils/safeUrl';
@@ -10,6 +11,7 @@ import {
   MENSAGEM_LINK_INDISPONIVEL,
   isMeetLinkValido,
 } from '../utils/consultaState';
+import { handleApiError } from '../utils/errorHandler';
 
 /**
  * Peças de UI compartilhadas por Dashboard (paciente) e DoctorDashboard (médico)
@@ -60,6 +62,15 @@ function useTrackOnce(chave: string | null, disparar: () => void) {
   }, [chave]);
 }
 
+/** Registra a presença sem nunca impedir a abertura da sala (falha de rede ou de API é ignorada). */
+export function registrarPresencaSemFalhar(consultaId: string): void {
+  try {
+    void registrarPresenca(consultaId).catch(() => {});
+  } catch {
+    // sem presença registrada; a sala abre do mesmo jeito
+  }
+}
+
 /**
  * CTA primário único. Renderiza apenas com link `https:` válido; o clique reaproveita
  * `openExternal` (noopener,noreferrer) e o `href` mantém abrir em nova aba pelo teclado/menu.
@@ -88,6 +99,8 @@ export function EntrarNaConsultaLink({
   function handleClick(e: MouseEvent<HTMLAnchorElement>) {
     e.preventDefault();
     trackEvent('consulta_cta_clicado', { consultaId, papel });
+    // ADR-0009: a entrada pelo app registra a presença (sem esperar, para não bloquear a aba nova).
+    registrarPresencaSemFalhar(consultaId);
     openExternal(href);
   }
   return (
@@ -157,5 +170,103 @@ export function LinkIndisponivelBanner({
         </a>
       </div>
     </div>
+  );
+}
+
+/**
+ * Sala da videochamada do médico (2026-12-17). A plataforma não cria sala: o médico cria no
+ * Google Meet, Zoom ou Teams, cola o link aqui e é o responsável por ela (Termos de Uso, item 4).
+ * Ao salvar com a consulta aceita, o paciente recebe o link por e-mail e WhatsApp.
+ */
+export function LinkDaSalaMedico({
+  consultaId,
+  meetLink,
+  onSalvo,
+}: {
+  consultaId: string;
+  meetLink?: string | null;
+  onSalvo?: (meetLink: string) => void;
+}) {
+  const atual = isMeetLinkValido(meetLink) ? meetLink.trim() : '';
+  const [editando, setEditando] = useState(!atual);
+  const [valor, setValor] = useState(atual);
+  const [salvando, setSalvando] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+
+  async function salvar(e: FormEvent) {
+    e.preventDefault();
+    const link = valor.trim();
+    if (!isMeetLinkValido(link)) {
+      setErro('Cole um link https do Google Meet, Zoom, Microsoft Teams ou Whereby.');
+      return;
+    }
+    setSalvando(true);
+    setErro(null);
+    try {
+      await informarLinkSala(consultaId, link);
+      setEditando(false);
+      onSalvo?.(link);
+    } catch (error) {
+      setErro(handleApiError(error));
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  if (!editando && atual) {
+    return (
+      <div data-testid="link-sala-medico" style={{ marginTop: Space.sm, fontSize: Font.xs, color: Colors.textSecondary }}>
+        Sala informada por você.{' '}
+        <button
+          type="button"
+          onClick={() => setEditando(true)}
+          style={{ background: 'none', border: 'none', padding: 0, color: Colors.doctor, fontWeight: 700, cursor: 'pointer', fontSize: Font.xs }}
+        >
+          Trocar link
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <form
+      data-testid="link-sala-medico"
+      onSubmit={salvar}
+      style={{ marginTop: Space.md, backgroundColor: Colors.warningLight, borderRadius: Radius.md, padding: '10px 12px' }}
+    >
+      <label htmlFor={`link-sala-${consultaId}`} style={{ display: 'block', fontSize: Font.xs, fontWeight: 800, color: Colors.textPrimary }}>
+        Link da videochamada
+      </label>
+      <div style={{ fontSize: Font.xs, color: Colors.textSecondary, marginTop: 4 }}>
+        Crie a sala no{' '}
+        <a href="https://meet.google.com/new" target="_blank" rel="noopener noreferrer" style={{ color: Colors.doctor, fontWeight: 700 }}>
+          Google Meet
+        </a>{' '}
+        (ou Zoom/Teams) e cole o link aqui. O paciente recebe o link por e-mail e WhatsApp. A sala é de sua responsabilidade.
+      </div>
+      <div style={{ display: 'flex', gap: Space.sm, marginTop: Space.sm }}>
+        <input
+          id={`link-sala-${consultaId}`}
+          type="url"
+          inputMode="url"
+          placeholder="https://meet.google.com/abc-defg-hij"
+          value={valor}
+          onChange={(e) => setValor(e.target.value)}
+          style={{ flex: 1, minWidth: 0, padding: '10px 12px', borderRadius: Radius.sm, border: `1px solid ${Colors.border}`, fontSize: 14 }}
+        />
+        <button
+          type="submit"
+          disabled={salvando}
+          style={{ backgroundColor: Colors.doctor, color: '#fff', border: 'none', borderRadius: Radius.sm, padding: '10px 14px', fontWeight: 700, cursor: 'pointer' }}
+        >
+          {salvando ? 'Salvando...' : 'Salvar'}
+        </button>
+      </div>
+      {erro && (
+        <div role="alert" style={{ marginTop: 6, fontSize: Font.xs, color: Colors.errorText, fontWeight: 600 }}>
+          {erro}
+        </div>
+      )}
+    </form>
   );
 }

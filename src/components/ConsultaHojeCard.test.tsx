@@ -6,7 +6,7 @@ import { CODIGO_LINK_INDISPONIVEL } from '../utils/consultaState';
 
 // FE-04 (sejaatendido-pwa, SA46): card "Sua consulta hoje".
 
-const LINK = 'https://meet.jit.si/SejaAtendido-abc123';
+const LINK = 'https://meet.google.com/SejaAtendido-abc123';
 // 14:30 em São Paulo.
 const INICIO = '2026-11-18T17:30:00.000Z';
 const INICIO_MS = Date.parse(INICIO);

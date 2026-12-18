@@ -12,6 +12,7 @@ import {
 } from '../services/api';
 import { handleApiError, showErrorAlert } from '../utils/errorHandler';
 import { openExternal } from '../utils/safeUrl';
+import { registrarPresencaSemFalhar } from '../components/ConsultaConexao';
 import { getConsultaEstado, isMeetLinkValido } from '../utils/consultaState';
 import { formatConsultaTime } from '../utils/datetime';
 import { criarLinkWhatsApp } from '../utils/whatsapp';
@@ -286,7 +287,11 @@ export default function Chat() {
         <div style={{ display: 'flex', gap: 8 }}>
           {primaryMeetLink && (
             <button
-              onClick={() => openExternal(primaryMeetLink)}
+              onClick={() => {
+                // ADR-0009: entrar pela conversa também registra a presença.
+                if (activeChat.consultaId) registrarPresencaSemFalhar(activeChat.consultaId);
+                openExternal(primaryMeetLink);
+              }}
               style={{
                 color: '#fff',
                 fontSize: 12,

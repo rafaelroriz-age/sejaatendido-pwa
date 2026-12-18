@@ -9,8 +9,8 @@ import { showErrorAlert } from '../utils/errorHandler';
 import { confirmDialog } from '../utils/dialog';
 import { formatConsultaDate, formatConsultaTime, toSaoPauloYmd, todayIsoInSaoPaulo } from '../utils/datetime';
 import { isConsultaAceita, isConsultaConcluida, isConsultaPendente, podeFinalizarConsulta } from '../constants/consultaStatus';
-import { getConsultaEstado, linkIndisponivel, podeMostrarEntrada } from '../utils/consultaState';
-import { EntrarNaConsultaLink, EstadoConsulta, LinkIndisponivelBanner } from '../components/ConsultaConexao';
+import { getConsultaEstado, podeMostrarEntrada } from '../utils/consultaState';
+import { EntrarNaConsultaLink, EstadoConsulta, LinkDaSalaMedico } from '../components/ConsultaConexao';
 import Colors, { Font, Space, Radius, Gradients } from '../theme/colors';
 import Avatar from '../components/Avatar';
 import Badge from '../components/Badge';
@@ -90,9 +90,8 @@ export default function DoctorDashboard() {
       await updateConsultaMedico(id, acao);
       // Atualização otimista para feedback imediato...
       setConsultas(prev => prev.map(c => c.id === id ? { ...c, status: acao } : c));
-      // ...seguida de um refetch, pois ao aceitar (ACEITA) o backend gera
-      // automaticamente o meetLink (sala Jitsi) quando o médico não informa um
-      // manualmente — esse dado só existe depois da ação, não no patch otimista.
+      // ...seguida de um refetch para alinhar com o backend. O link da sala é do médico
+      // (2026-12-17): ele informa no campo "Link da videochamada" do card.
       void loadConsultas();
     } catch (error) {
       showErrorAlert(error, 'Erro ao atualizar consulta');
@@ -233,7 +232,14 @@ export default function DoctorDashboard() {
             {estado.chave !== 'DESCONHECIDO' && <EstadoConsulta estado={estado} papel="medico" />}
             {/* FE-02: CTA único somente com link https válido em ACEITA/EM_ANDAMENTO. */}
             {mostrarEntrada && <EntrarNaConsultaLink meetLink={c.meetLink} cor={Colors.doctor} corTexto="#fff" consultaId={c.id} papel="medico" />}
-            {linkIndisponivel(c) && <LinkIndisponivelBanner consultaId={c.id} papel="medico" meetLink={c.meetLink} />}
+            {/* 2026-12-17: o médico cria a sala (Meet, Zoom, Teams) e informa o link aqui. */}
+            {(isConsultaPendente(c.status) || isConsultaAceita(c.status)) && (
+              <LinkDaSalaMedico
+                consultaId={c.id}
+                meetLink={c.meetLink}
+                onSalvo={(link) => setConsultas(prev => prev.map(x => x.id === c.id ? { ...x, meetLink: link } : x))}
+              />
+            )}
             <div style={{ display: 'flex', gap: 10, marginTop: Space.md }}>
               {(() => {
                 const isPending = isConsultaPendente(c.status);

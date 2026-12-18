@@ -7,7 +7,7 @@ import Dashboard from './Dashboard';
 vi.mock('../services/api', () => ({
   fetchMinhasConsultas: () => Promise.resolve([{
     id: 'c1', medicoId: 'm1', pacienteId: 'p1', dataHora: new Date().toISOString(), status: 'ACEITA',
-    meetLink: 'https://meet.jit.si/SejaAtendido-abc123', medico: { usuario: { nome: 'Dr. Flag' } },
+    meetLink: 'https://meet.google.com/SejaAtendido-abc123', medico: { usuario: { nome: 'Dr. Flag' } },
   }]),
   cancelConsulta: vi.fn(),
   fetchPerfil: vi.fn().mockResolvedValue({ telefone: '11999999999' }),

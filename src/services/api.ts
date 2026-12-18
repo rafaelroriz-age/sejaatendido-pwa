@@ -623,6 +623,8 @@ export interface Consulta {
   // a consulta (evita N+1 chamadas a /v1/pagamentos/sync/:consultaId por item da lista).
   // Quando ausente, o frontend nao assume nada sobre o pagamento.
   pagamentoStatus?: string;
+  /** ADR-0009: cancelada por ausência do médico e ainda pode ser remarcada (uma vez). */
+  reagendamentoDisponivel?: boolean;
 }
 
 export interface CreateConsultaRequest {
@@ -656,6 +658,7 @@ function normalizeConsulta(raw: any): Consulta {
     meetLink: raw?.meetLink,
     medico: medicoRaw,
     pagamentoStatus: raw?.pagamento?.status ?? raw?.pagamentoStatus ?? raw?.statusPagamento,
+    reagendamentoDisponivel: raw?.reagendamentoDisponivel === true,
     ...(paciente ? { paciente } : {}),
   } as Consulta;
 }
@@ -726,6 +729,32 @@ export async function createConsulta(data: CreateConsultaRequest): Promise<Consu
     }
   }
   throw lastError ?? new Error('Não foi possível criar consulta.');
+}
+
+/**
+ * Sala da videochamada (2026-12-17): o médico cria a sala no serviço dele (Google Meet, Zoom,
+ * Teams) e informa o link aqui. O backend aceita só https desses provedores e avisa o paciente.
+ */
+export async function informarLinkSala(consultaId: string, meetLink: string): Promise<Consulta> {
+  const r = await api.post(`/api/consultas/${consultaId}/link-video`, { meetLink: meetLink.trim() });
+  return normalizeConsulta(r.data);
+}
+
+/** ADR-0009: marca que o participante entrou na sala (idempotente; só em consulta aceita). */
+export async function registrarPresenca(consultaId: string): Promise<void> {
+  await api.post(`/api/consultas/${consultaId}/presenca`);
+}
+
+/** ADR-0009: até 3 próximos horários para remarcar depois da ausência do médico. */
+export async function fetchSlotsReagendamento(consultaId: string): Promise<string[]> {
+  const r = await api.get(`/api/consultas/${consultaId}/reagendamento/slots`);
+  return Array.isArray(r.data?.slots) ? r.data.slots : [];
+}
+
+/** ADR-0009: confirma a nova consulta no horário escolhido (uma única vez). */
+export async function reagendarConsulta(consultaId: string, dataIso: string): Promise<Consulta> {
+  const r = await api.post(`/api/consultas/${consultaId}/reagendar`, { data: dataIso });
+  return normalizeConsulta(r.data);
 }
 
 export async function cancelConsulta(id: string): Promise<void> {

@@ -21,7 +21,7 @@ vi.mock('../storage/localStorage', () => ({
   clearAuthSession: vi.fn(),
 }));
 
-const LINK = 'https://meet.jit.si/SejaAtendido-abc123';
+const LINK = 'https://meet.google.com/SejaAtendido-abc123';
 const MIN = 60_000;
 // "Agora" = 2026-11-18 12:30 em São Paulo (15:30Z).
 const AGORA = Date.parse('2026-11-18T15:30:00.000Z');

@@ -75,12 +75,16 @@ export default function TermsOfUse() {
               <p style={paragraphStyle}>O profissional é responsável pela veracidade dos dados cadastrais, profissionais e bancários.</p>
               <p style={paragraphStyle}>A liberação de funcionalidades pode depender de validações cadastrais e documentais.</p>
               <p style={paragraphStyle}>O profissional deve observar integralmente as normas éticas e regulatórias aplicáveis à sua atividade.</p>
+              <p style={paragraphStyle}>A plataforma não fornece a sala de videochamada. O profissional cria a sala no serviço de sua escolha (por exemplo, Google Meet, Zoom ou Microsoft Teams) e informa o link na plataforma antes do horário da consulta.</p>
+              <p style={paragraphStyle}>O profissional é o responsável pela sala: pela criação, pelo funcionamento, pelo acesso do paciente e pelo sigilo do atendimento, observadas as normas do Conselho Federal de Medicina para a telemedicina. As condições de uso e de privacidade do serviço escolhido são as do respectivo fornecedor.</p>
+              <p style={paragraphStyle}>Se o link da sala não for informado ou a sala não funcionar no horário marcado, a consulta poderá ser tratada como ausência do profissional, sem cobrança do paciente, que poderá remarcar pela plataforma.</p>
             </Section>
 
             <Section title="5. Regras específicas para pacientes">
               <p style={paragraphStyle}>O paciente deve informar dados corretos para agendamento e atendimento.</p>
               <p style={paragraphStyle}>O paciente pode cancelar pela plataforma uma consulta ainda não aceita pelo profissional. Depois do aceite, o cancelamento pela plataforma exige antecedência mínima de 24 horas.</p>
               <p style={paragraphStyle}>Consulta não respondida pelo profissional até o horário marcado é cancelada sem cobrança.</p>
+              <p style={paragraphStyle}>O paciente acessa a consulta pelo botão "Entrar na consulta" do app ou pelo link enviado por e-mail e WhatsApp, que levam à sala criada pelo profissional.</p>
             </Section>
 
             <Section title="6. Pagamentos, taxas e repasses">

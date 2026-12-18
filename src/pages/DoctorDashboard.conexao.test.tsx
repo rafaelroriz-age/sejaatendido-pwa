@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, within, act } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DoctorDashboard from './DoctorDashboard';
@@ -7,25 +7,28 @@ import DoctorDashboard from './DoctorDashboard';
 
 const fetchConsultasMock = vi.fn();
 const updateConsultaMock = vi.fn();
+const informarLinkSalaMock = vi.fn();
 const navigateMock = vi.fn();
 
 vi.mock('../services/api', () => ({
   fetchConsultasMedico: (...a: unknown[]) => fetchConsultasMock(...a),
   fetchCrmStatus: vi.fn().mockResolvedValue({ crmCartaoValidado: true, status: 'APROVADO' }),
   updateConsultaMedico: (...a: unknown[]) => updateConsultaMock(...a),
+  informarLinkSala: (...a: unknown[]) => informarLinkSalaMock(...a),
+  registrarPresenca: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('../storage/localStorage', () => ({
   getUser: vi.fn().mockResolvedValue({ id: 'm1', nome: 'Dra. Teste' }),
   clearAuthSession: vi.fn(),
 }));
-vi.mock('../utils/errorHandler', () => ({ showErrorAlert: vi.fn() }));
+vi.mock('../utils/errorHandler', () => ({ showErrorAlert: vi.fn(), handleApiError: () => 'erro da API' }));
 vi.mock('../utils/dialog', () => ({ confirmDialog: vi.fn().mockResolvedValue(true), alertDialog: vi.fn() }));
 vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
   return { ...actual, useNavigate: () => navigateMock };
 });
 
-const LINK = 'https://meet.jit.si/SejaAtendido-xyz';
+const LINK = 'https://meet.google.com/SejaAtendido-xyz';
 
 function consulta(overrides: Record<string, unknown>) {
   return { id: 'c1', status: 'PENDENTE', dataHora: '2099-01-01T15:00:00.000Z', pacienteNome: 'Ana', ...overrides };
@@ -41,6 +44,7 @@ describe('DoctorDashboard: estados e CTA de entrada (FE-02)', () => {
   beforeEach(() => {
     fetchConsultasMock.mockReset();
     updateConsultaMock.mockReset().mockResolvedValue({});
+    informarLinkSalaMock.mockReset().mockResolvedValue({});
     navigateMock.mockReset();
   });
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -74,18 +78,32 @@ describe('DoctorDashboard: estados e CTA de entrada (FE-02)', () => {
     ['http:', 'http://meet.jit.si/x'],
     ['vazio', ''],
     ['ausente', undefined],
-  ])('ACEITA com link %s: sem CTA, banner com código e suporte, chat como alternativa', async (_n, meetLink) => {
+  ])('ACEITA com link %s: sem CTA, campo para o médico informar a sala, chat como alternativa', async (_n, meetLink) => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
     await renderCom(consulta({ id: 'c-9', status: 'ACEITA', meetLink }));
     expect(screen.queryByText('Entrar na consulta')).not.toBeInTheDocument();
-    const alerta = screen.getByRole('alert');
-    expect(alerta).toHaveTextContent('Link da consulta indisponível. Atualizaremos automaticamente; se persistir, fale com o suporte.');
-    expect(alerta).toHaveTextContent('CONSULTA_LINK_INDISPONIVEL');
-    const suporte = within(alerta).getByRole('link', { name: /falar com o suporte/i });
-    expect(decodeURIComponent(suporte.getAttribute('href') ?? '')).toContain('mailto:contato@sejaatendido.api.br?subject=CONSULTA_LINK_INDISPONIVEL - consulta c-9');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Link da videochamada')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Ver Consulta' }));
     expect(navigateMock).toHaveBeenCalledWith('/chat?consultaId=c-9');
     expect(open).not.toHaveBeenCalled();
+  });
+
+  it('médico cola o link do Meet e salva: chama a API e o CTA aparece', async () => {
+    await renderCom(consulta({ id: 'c-5', status: 'ACEITA', meetLink: undefined }));
+    fireEvent.change(screen.getByLabelText('Link da videochamada'), { target: { value: LINK } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Salvar' })); });
+    expect(informarLinkSalaMock).toHaveBeenCalledWith('c-5', LINK);
+    expect(await screen.findByRole('link', { name: 'Entrar na consulta' })).toHaveAttribute('href', LINK);
+    expect(screen.getByRole('button', { name: 'Trocar link' })).toBeInTheDocument();
+  });
+
+  it('link de serviço não aceito (Jitsi): não chama a API e explica', async () => {
+    await renderCom(consulta({ id: 'c-6', status: 'ACEITA', meetLink: undefined }));
+    fireEvent.change(screen.getByLabelText('Link da videochamada'), { target: { value: 'https://meet.jit.si/sala' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Salvar' })); });
+    expect(informarLinkSalaMock).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(/Google Meet, Zoom/);
   });
 
   it('CONCLUIDA com link: sem CTA e sem banner', async () => {
@@ -105,7 +123,7 @@ describe('DoctorDashboard: estados e CTA de entrada (FE-02)', () => {
   it('polling silencioso troca o banner pelo CTA quando o link chega e pula aba oculta', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     await renderCom(consulta({ status: 'ACEITA', meetLink: undefined }));
-    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(screen.getByLabelText('Link da videochamada')).toBeInTheDocument();
     expect(fetchConsultasMock).toHaveBeenCalledTimes(1);
 
     const vis = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');

@@ -21,7 +21,7 @@ vi.mock('../storage/localStorage', () => ({
   clearAuthSession: vi.fn(),
 }));
 
-const LINK = 'https://meet.jit.si/SejaAtendido-abc123';
+const LINK = 'https://meet.google.com/SejaAtendido-abc123';
 
 function consulta(overrides: Partial<Consulta>): Consulta {
   return {
@@ -86,7 +86,7 @@ describe('Dashboard paciente: estados e CTA de entrada (FE-01)', () => {
     await renderCom(consulta({ id: 'c-77', status: 'ACEITA', meetLink: meetLink as string | undefined }));
     expect(screen.queryByText('Entrar na consulta')).not.toBeInTheDocument();
     const alerta = screen.getByRole('alert');
-    expect(alerta).toHaveTextContent('Link da consulta indisponível. Atualizaremos automaticamente; se persistir, fale com o suporte.');
+    expect(alerta).toHaveTextContent('O médico ainda não informou o link da videochamada. Você recebe um aviso por e-mail e WhatsApp quando ele chegar.');
     expect(alerta).toHaveTextContent('CONSULTA_LINK_INDISPONIVEL');
     const suporte = within(alerta).getByRole('link', { name: /falar com o suporte/i });
     expect(suporte.getAttribute('href')).toMatch(/^mailto:contato@sejaatendido\.api\.br\?subject=/);

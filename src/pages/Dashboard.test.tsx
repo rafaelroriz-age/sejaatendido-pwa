@@ -50,7 +50,7 @@ describe('Dashboard — botão "Entrar na consulta"', () => {
 
   it('exibe o botão quando status é ACEITA e o meetLink já foi gerado', async () => {
     fetchMinhasConsultasMock.mockResolvedValue([
-      baseConsulta({ status: 'ACEITA', meetLink: 'https://meet.jit.si/SejaAtendido-abc123' }),
+      baseConsulta({ status: 'ACEITA', meetLink: 'https://meet.google.com/SejaAtendido-abc123' }),
     ]);
 
     await renderDashboard();
@@ -72,7 +72,7 @@ describe('Dashboard — botão "Entrar na consulta"', () => {
   it('NÃO exibe o botão quando meetLink existe mas o status ainda não é ACEITA/CONCLUIDA', async () => {
     // Regressão do bug original: o botão checava apenas `meetLink`, ignorando o status.
     fetchMinhasConsultasMock.mockResolvedValue([
-      baseConsulta({ status: 'PENDENTE', meetLink: 'https://meet.jit.si/SejaAtendido-stale' }),
+      baseConsulta({ status: 'PENDENTE', meetLink: 'https://meet.google.com/SejaAtendido-stale' }),
     ]);
 
     await renderDashboard();
@@ -83,7 +83,7 @@ describe('Dashboard — botão "Entrar na consulta"', () => {
 
   it('NÃO exibe o botão quando a consulta está CONCLUIDA, mesmo com meetLink (FE-01, SA35)', async () => {
     fetchMinhasConsultasMock.mockResolvedValue([
-      baseConsulta({ status: 'CONCLUIDA', meetLink: 'https://meet.jit.si/SejaAtendido-abc123' }),
+      baseConsulta({ status: 'CONCLUIDA', meetLink: 'https://meet.google.com/SejaAtendido-abc123' }),
     ]);
 
     await renderDashboard();
@@ -101,7 +101,7 @@ describe('Dashboard — botão "Entrar na consulta"', () => {
 
     await renderDashboard();
 
-    expect(await screen.findByText(/link da consulta indisponível/i)).toBeInTheDocument();
+    expect(await screen.findByText(/ainda não informou o link da videochamada/i)).toBeInTheDocument();
     expect(screen.queryByText('Entrar na consulta')).not.toBeInTheDocument();
   });
 

@@ -45,11 +45,11 @@ describe('Chat - botão Reunião segue a regra do CTA', () => {
   });
 
   it('aparece e abre com status ACEITA e link https', async () => {
-    cenario('ACEITA', 'https://meet.jit.si/sala');
+    cenario('ACEITA', 'https://meet.google.com/sala');
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
     await abrirChat();
     await userEvent.click(await screen.findByRole('button', { name: /abrir reunião/i }));
-    expect(openSpy.mock.calls[0]?.[0]).toBe('https://meet.jit.si/sala');
+    expect(openSpy.mock.calls[0]?.[0]).toBe('https://meet.google.com/sala');
   });
 
   it('não aparece com link http', async () => {
@@ -59,7 +59,7 @@ describe('Chat - botão Reunião segue a regra do CTA', () => {
   });
 
   it('não aparece com status PENDENTE', async () => {
-    cenario('PENDENTE', 'https://meet.jit.si/sala');
+    cenario('PENDENTE', 'https://meet.google.com/sala');
     await abrirChat();
     expect(screen.queryByRole('button', { name: /abrir reunião/i })).toBeNull();
   });
@@ -73,12 +73,12 @@ describe('Chat - botão Reunião segue a regra do CTA', () => {
   });
 
   it('ignora link http de mensagem e usa o https da consulta', async () => {
-    cenario('ACEITA', 'https://meet.jit.si/ok', [
+    cenario('ACEITA', 'https://meet.google.com/ok', [
       { id: 'a', texto: 'http://meet.example/x', remetente: { id: 'm1' }, criadoEm: new Date().toISOString() },
     ]);
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
     await abrirChat();
     await userEvent.click(await screen.findByRole('button', { name: /abrir reunião/i }));
-    expect(openSpy.mock.calls[0]?.[0]).toBe('https://meet.jit.si/ok');
+    expect(openSpy.mock.calls[0]?.[0]).toBe('https://meet.google.com/ok');
   });
 });

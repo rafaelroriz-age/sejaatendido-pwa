@@ -21,7 +21,13 @@ export interface ConsultaEstado {
 export const CODIGO_LINK_INDISPONIVEL = 'CONSULTA_LINK_INDISPONIVEL';
 
 export const MENSAGEM_LINK_INDISPONIVEL =
-  'Link da consulta indisponível. Atualizaremos automaticamente; se persistir, fale com o suporte.';
+  'O médico ainda não informou o link da videochamada. Você recebe um aviso por e-mail e WhatsApp quando ele chegar.';
+
+/**
+ * Provedores de sala aceitos (mesma lista do backend). O Jitsi saiu em 2026-12-17: a sala pública
+ * pede login de moderador. O médico cria a sala no serviço dele e informa o link.
+ */
+export const VIDEO_HOSTS_PERMITIDOS = ['meet.google.com', 'zoom.us', 'whereby.com', 'teams.microsoft.com', 'teams.live.com'];
 
 const ESTADOS: Record<Exclude<ConsultaEstadoChave, 'DESCONHECIDO'>, ConsultaEstado> = {
   PENDENTE: {
@@ -74,7 +80,8 @@ export function isMeetLinkValido(url: unknown): url is string {
   if (!value) return false;
   try {
     const parsed = new URL(value);
-    return parsed.protocol === 'https:' && parsed.hostname.length > 0;
+    const host = parsed.hostname.toLowerCase();
+    return parsed.protocol === 'https:' && VIDEO_HOSTS_PERMITIDOS.some((h) => host === h || host.endsWith(`.${h}`));
   } catch {
     return false;
   }

@@ -28,7 +28,7 @@ function renderDash() {
 }
 
 const pendente = { id: 'c1', status: 'PENDENTE', dataHora: '2099-01-01T15:00:00.000Z', pacienteNome: 'Ana' };
-const aceita = { id: 'c2', status: 'ACEITA', dataHora: '2020-01-01T15:00:00.000Z', pacienteNome: 'Bia', meetLink: 'https://meet.example/x' };
+const aceita = { id: 'c2', status: 'ACEITA', dataHora: '2020-01-01T15:00:00.000Z', pacienteNome: 'Bia', meetLink: 'https://meet.google.com/x' };
 
 describe('DoctorDashboard (sejaatendido-pwa)', () => {
   beforeEach(() => {
@@ -103,6 +103,6 @@ describe('DoctorDashboard (sejaatendido-pwa)', () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
     renderDash();
     fireEvent.click(await screen.findByRole('link', { name: 'Entrar na consulta' }));
-    expect(open).toHaveBeenCalledWith('https://meet.example/x', '_blank', 'noopener,noreferrer');
+    expect(open).toHaveBeenCalledWith('https://meet.google.com/x', '_blank', 'noopener,noreferrer');
   });
 });
