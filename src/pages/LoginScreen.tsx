@@ -2,6 +2,7 @@ import React, { useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { loginRequest, loginCpfRequest } from '../services/api';
 import { saveAuthSession } from '../storage/localStorage';
+import { consumirRetornoAposLogin } from '../utils/retornoAposLogin';
 import { showErrorAlert } from '../utils/errorHandler';
 import Colors, { Font, Space, Radius, Shadows } from '../theme/colors';
 import axios from 'axios';
@@ -42,6 +43,11 @@ export default function LoginScreen() {
   const [errorMsg, setErrorMsg] = useState('');
 
   const navigateByRole = useCallback((tipo: string) => {
+    const retorno = consumirRetornoAposLogin();
+    if (retorno && (tipo === 'MEDICO' || tipo === 'PACIENTE')) {
+      navigate(retorno, { replace: true });
+      return;
+    }
     switch (tipo) {
       case 'ADMIN': navigate('/admin', { replace: true }); break;
       case 'MEDICO': navigate('/doctor', { replace: true }); break;

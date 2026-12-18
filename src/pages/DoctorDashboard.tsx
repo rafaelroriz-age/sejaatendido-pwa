@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { formatStatusLabel } from '../utils/labels';
 import { getUser, User } from '../storage/localStorage';
 import { performLogout } from '../utils/logout';
-import { Consulta, fetchConsultasMedico, fetchCrmStatus, fetchMedicoPerfil, fetchMinhaDisponibilidade, updateConsultaMedico } from '../services/api';
+import { Consulta, fetchConsultasMedico, fetchCrmStatus, fetchDadosBancarios, fetchMedicoPerfil, fetchMinhaDisponibilidade, fetchPerfil, updateConsultaMedico } from '../services/api';
 import { showErrorAlert } from '../utils/errorHandler';
 import { confirmDialog } from '../utils/dialog';
 import { formatConsultaDate, formatConsultaTime, toSaoPauloYmd, todayIsoInSaoPaulo } from '../utils/datetime';
@@ -32,6 +32,10 @@ export default function DoctorDashboard() {
   const [statusPerfil, setStatusPerfil] = useState<'PENDENTE' | 'APROVADO' | 'REJEITADO' | null>(null);
   const [faltaEspecialidade, setFaltaEspecialidade] = useState(false);
   const [faltaAgenda, setFaltaAgenda] = useState(false);
+  // Não impedem aparecer na busca, mas quebram a ponte: sem celular o médico não recebe os
+  // avisos por WhatsApp; sem chave Pix o repasse da consulta não é pago.
+  const [faltaCelular, setFaltaCelular] = useState(false);
+  const [faltaPix, setFaltaPix] = useState(false);
   const statusAprovacao = statusPerfil ?? statusCrm;
 
   async function loadConsultas() {
@@ -52,6 +56,14 @@ export default function DoctorDashboard() {
     try {
       const agenda = await fetchMinhaDisponibilidade();
       setFaltaAgenda(!agenda.some(d => d.ativo));
+    } catch { /* aviso é opcional */ }
+    try {
+      const perfil = await fetchPerfil();
+      setFaltaCelular(String(perfil?.telefone ?? '').replace(/\D/g, '').length < 10);
+    } catch { /* aviso é opcional */ }
+    try {
+      const banco = await fetchDadosBancarios('MEDICO');
+      setFaltaPix(!String(banco?.chavePix ?? '').trim());
     } catch { /* aviso é opcional */ }
   }
 
@@ -183,6 +195,24 @@ export default function DoctorDashboard() {
             <div style={{ fontSize: 14, fontWeight: 700, color: '#856404' }}>Você ainda não aparece para os pacientes</div>
             <div style={{ fontSize: 12, color: '#856404', marginTop: 2 }}>
               Falta {[faltaEspecialidade && 'escolher a especialidade no Perfil', faltaAgenda && 'ativar dias na Agenda'].filter(Boolean).join(' e ')}. Toque aqui.
+            </div>
+          </div>
+          <Icon name="chevron-right" size={18} color="#856404" />
+        </button>
+      )}
+
+      {(faltaCelular || faltaPix) && (
+        <button
+          type="button"
+          data-testid="aviso-cadastro-medico"
+          onClick={() => navigate(faltaCelular ? '/profile' : '/bank-details')}
+          style={{ margin: '12px 20px 0', backgroundColor: '#FFF3CD', border: '1px solid #FFC107', borderRadius: Radius.md, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', width: 'calc(100% - 40px)', textAlign: 'left', fontFamily: 'inherit' }}
+        >
+          <Icon name="alert-triangle" size={20} color="#856404" />
+          <div style={{ flex: 1 }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: '#856404' }}>Complete seu cadastro</div>
+            <div style={{ fontSize: 12, color: '#856404', marginTop: 2 }}>
+              Falta {[faltaCelular && 'o celular com DDD no Perfil (avisos por WhatsApp)', faltaPix && 'a chave Pix em Conta (para receber o repasse)'].filter(Boolean).join(' e ')}. Toque aqui.
             </div>
           </div>
           <Icon name="chevron-right" size={18} color="#856404" />

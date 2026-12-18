@@ -104,6 +104,7 @@ export function EntrarNaConsultaLink({
     openExternal(href);
   }
   return (
+    <>
     <a
       href={href}
       target="_blank"
@@ -117,6 +118,10 @@ export function EntrarNaConsultaLink({
     >
       Entrar na consulta
     </a>
+    <div data-testid="dica-presenca" style={{ fontSize: Font.xs, color: Colors.textSecondary, marginTop: 6, textAlign: 'center' }}>
+      Entre sempre por este botão: é ele que confirma sua presença na consulta.
+    </div>
+    </>
   );
 }
 
