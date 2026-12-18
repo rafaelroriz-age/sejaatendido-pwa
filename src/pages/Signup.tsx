@@ -9,6 +9,7 @@ import { LEGAL_PRIVACY_VERSION, LEGAL_TERMS_VERSION } from '../config/legal';
 import { maskPhone } from '../utils/phone';
 import { isPdfFile, MAX_PDF_SIZE_BYTES } from '../utils/pdfFile';
 import { validatePassword } from '../utils/password';
+import { ESPECIALIDADES } from '../constants/especialidades';
 
 type SignupStep = 1 | 2 | 3 | 4;
 
@@ -81,6 +82,7 @@ export default function SignupScreen() {
   const [confirmaSenha, setConfirmaSenha] = useState('');
   const [crm, setCrm] = useState('');
   const [crmUf, setCrmUf] = useState('');
+  const [especialidade, setEspecialidade] = useState('');
   const [crmPdfNome, setCrmPdfNome] = useState('');
   const [crmPdfBase64, setCrmPdfBase64] = useState('');
 
@@ -142,6 +144,9 @@ export default function SignupScreen() {
         }
         if (crmUf.trim().length !== 2) {
           return fail('crmUf', 'informe a UF do CRM com 2 letras.');
+        }
+        if (!especialidade) {
+          return fail('especialidade', 'escolha sua especialidade para continuar.');
         }
         if (!crmPdfBase64 || !crmPdfNome) {
           return fail('crmPdf', 'anexe a carteirinha CRM em PDF para continuar.');
@@ -248,6 +253,7 @@ export default function SignupScreen() {
         crm: tipo === 'MEDICO' && crm.trim() && crmUf.trim()
           ? `CRM/${crmUf.trim().toUpperCase()} ${crm.trim()}`
           : undefined,
+        especialidade: tipo === 'MEDICO' ? especialidade || undefined : undefined,
         crmCartaoPdfNome: tipo === 'MEDICO' ? crmPdfNome || undefined : undefined,
         crmCartaoPdfBase64: tipo === 'MEDICO' ? crmPdfBase64 || undefined : undefined,
         crmCartaoPdfMimeType: tipo === 'MEDICO' ? 'application/pdf' : undefined,
@@ -393,6 +399,13 @@ export default function SignupScreen() {
                     <div className="focus-ring-wrap" style={{ ...wrapperStyle, flex: 1, marginBottom: 0 }}>
                       <input placeholder="UF" aria-label="UF do CRM" aria-invalid={inv('crmUf')} value={crmUf} onChange={e => setCrmUf(e.target.value.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 2))} disabled={loading} maxLength={2} style={inputStyle} />
                     </div>
+                  </div>
+                  <label htmlFor="cadastro-especialidade" style={{ fontSize: Font.sm, fontWeight: 700, color: Colors.textSecondary, display: 'block', marginBottom: Space.sm }}>Especialidade</label>
+                  <div className="focus-ring-wrap" style={wrapperStyle}>
+                    <select id="cadastro-especialidade" aria-label="Especialidade" aria-invalid={inv('especialidade')} value={especialidade} onChange={e => setEspecialidade(e.target.value)} disabled={loading} style={inputStyle}>
+                      <option value="" disabled>Escolha sua especialidade</option>
+                      {ESPECIALIDADES.map(e => <option key={e} value={e}>{e}</option>)}
+                    </select>
                   </div>
                   <label style={{ fontSize: Font.sm, fontWeight: 700, color: Colors.textSecondary, display: 'block', marginBottom: Space.sm }}>Carteirinha CRM (PDF)</label>
                   <div className="focus-ring-wrap" style={{ ...wrapperStyle, padding: `${Space.md}px ${Space.lg}px` }}>
