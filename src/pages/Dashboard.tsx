@@ -10,6 +10,7 @@ import { formatConsultaDateTime } from '../utils/datetime';
 import { isConsultaAgendada, isConsultaConcluida, aguardandoConclusaoAutomatica, pacientePodeCancelar } from '../constants/consultaStatus';
 import { getConsultaEstado, linkIndisponivel, podeMostrarEntrada } from '../utils/consultaState';
 import { EntrarNaConsultaLink, EstadoConsulta, LinkIndisponivelBanner } from '../components/ConsultaConexao';
+import PrecisoDeAjuda from '../components/PrecisoDeAjuda';
 import Colors, { Font, Space, Radius } from '../theme/colors';
 import Avatar from '../components/Avatar';
 import Badge from '../components/Badge';
@@ -223,6 +224,7 @@ export default function Dashboard() {
     { label: 'Agendar\nConsulta', icon: 'calendar' as IconName, color: Colors.primary, bg: Colors.accent, path: '/book' },
     { label: 'Meu\nPerfil', icon: 'user' as IconName, color: Colors.admin, bg: Colors.adminLight, path: '/profile' },
     { label: 'Chat', icon: 'message-circle' as IconName, color: Colors.info, bg: Colors.infoLight, path: '/chat' },
+    { label: 'Ajuda', icon: 'clipboard-list' as IconName, color: Colors.warning, bg: Colors.warningLight, path: '/ajuda' },
     { label: testingWhatsapp ? 'Enviando...' : 'Testar\nWhatsApp', icon: 'send' as IconName, color: Colors.success, bg: Colors.successLight, onClick: handleTestarWhatsapp },
   ];
 
@@ -362,6 +364,7 @@ export default function Dashboard() {
             {c.reagendamentoDisponivel && (
               <ReagendamentoCard consultaId={c.id} onReagendada={() => loadData()} />
             )}
+            <PrecisoDeAjuda consulta={c} papel="PACIENTE" />
             {canCancel(c) && (
               <button
                 onClick={() => handleCancelConsulta(c.id)}
