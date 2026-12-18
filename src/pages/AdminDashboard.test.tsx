@@ -22,6 +22,7 @@ const api = vi.hoisted(() => ({
   aprovarMedico: vi.fn(),
   rejeitarMedico: vi.fn(),
   definirEspecialidadesMedico: vi.fn(),
+  definirDisponibilidadeMedico: vi.fn(),
   fetchAdminConsultas: vi.fn(),
   fetchAdminUsuarios: vi.fn(),
   deleteAdminUsuario: vi.fn(),
@@ -84,6 +85,29 @@ describe('AdminDashboard', () => {
     expect(box).toHaveTextContent('Sem horário ativo na agenda');
     fireEvent.click(within(box).getByRole('button', { name: 'Definir especialidade' }));
     await waitFor(() => expect(api.definirEspecialidadesMedico).toHaveBeenCalledWith('m9', ['Cardiologia', 'Clínica Geral']));
+  });
+
+  it('admin abre a agenda de domingo de um médico sem horários', async () => {
+    const sem = medico('m8', 'Edras', {
+      status: 'APROVADO',
+      especialidades: ['Clínica Geral'],
+      disponibilidades: [],
+      visibilidade: { aprovado: true, especialidade: true, agendaAtiva: false, visivel: false, motivos: ['Sem horário ativo na agenda'] },
+    });
+    api.fetchAdminMedicos.mockResolvedValue([sem]);
+    api.definirDisponibilidadeMedico.mockResolvedValue(undefined);
+    await renderPage();
+    fireEvent.click(screen.getAllByRole('tab')[1]);
+    const box = await screen.findByTestId('visibilidade-m8');
+    fireEvent.click(within(box).getByRole('button', { name: 'Editar agenda' }));
+    const agenda = await screen.findByTestId('agenda-m8');
+    fireEvent.click(within(agenda).getByLabelText('Dom'));
+    fireEvent.click(within(agenda).getByRole('button', { name: 'Salvar horários' }));
+    await waitFor(() =>
+      expect(api.definirDisponibilidadeMedico).toHaveBeenCalledWith('m8', [
+        { diaSemana: 0, horaInicio: '08:00', horaFim: '18:00', duracaoSlot: 30, ativo: true },
+      ]),
+    );
   });
 
   it('CPF aparece mascarado, nunca integral', async () => {

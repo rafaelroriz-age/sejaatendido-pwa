@@ -10,6 +10,7 @@ import {
   aprovarMedico,
   rejeitarMedico,
   definirEspecialidadesMedico,
+  definirDisponibilidadeMedico,
   fetchAdminConsultas,
   fetchAdminUsuarios,
   deleteAdminUsuario,
@@ -76,6 +77,11 @@ export default function AdminDashboard() {
   const [stats, setStats] = useState<AdminDashboardStats | null>(null);
   const [pendentes, setPendentes] = useState<AdminMedico[]>([]);
   const [medicos, setMedicos] = useState<AdminMedico[]>([]);
+  const [agendaAberta, setAgendaAberta] = useState<string | null>(null);
+  const [agendaDias, setAgendaDias] = useState<number[]>([]);
+  const [agendaInicio, setAgendaInicio] = useState('08:00');
+  const [agendaFim, setAgendaFim] = useState('18:00');
+  const [agendaSlot, setAgendaSlot] = useState(30);
   const [consultas, setConsultas] = useState<Consulta[]>([]);
   const [usuarios, setUsuarios] = useState<AdminUsuario[]>([]);
 
@@ -236,6 +242,32 @@ export default function AdminDashboard() {
       setMedicos(await fetchAdminMedicos());
     } catch (error) {
       showErrorAlert(error, 'Erro ao definir especialidade');
+    } finally { setActionId(null); }
+  }
+
+  function abrirAgenda(m: AdminMedico) {
+    setAgendaAberta(m.id);
+    setAgendaDias([]);
+  }
+
+  async function salvarAgenda(m: AdminMedico, ativo: boolean) {
+    const diasAlvo = ativo ? agendaDias : (m.disponibilidades ?? []).filter(d => d.ativo).map(d => d.diaSemana);
+    if (!diasAlvo.length) { await alertDialog(ativo ? 'Marque ao menos um dia da semana.' : 'Este médico não tem dias ativos.'); return; }
+    if (ativo && agendaInicio >= agendaFim) { await alertDialog('O horário inicial deve ser anterior ao final.'); return; }
+    if (!ativo && !(await confirmDialog('Desativar todos os dias ativos da agenda deste médico? Ele deixa de aparecer para o paciente.', 'Desativar agenda'))) return;
+    const itens = diasAlvo.map(diaSemana => {
+      const atual = (m.disponibilidades ?? []).find(d => d.diaSemana === diaSemana);
+      return ativo
+        ? { diaSemana, horaInicio: agendaInicio, horaFim: agendaFim, duracaoSlot: agendaSlot, ativo: true }
+        : { diaSemana, horaInicio: atual?.horaInicio ?? '08:00', horaFim: atual?.horaFim ?? '18:00', duracaoSlot: atual?.duracaoSlot ?? 60, ativo: false };
+    });
+    setActionId(m.id);
+    try {
+      await definirDisponibilidadeMedico(m.id, itens);
+      setMedicos(await fetchAdminMedicos());
+      setAgendaAberta(null);
+    } catch (error) {
+      showErrorAlert(error, 'Erro ao salvar agenda');
     } finally { setActionId(null); }
   }
 
@@ -465,6 +497,49 @@ export default function AdminDashboard() {
                         >
                           {(m.especialidades ?? []).length ? 'Alterar especialidade' : 'Definir especialidade'}
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => (agendaAberta === m.id ? setAgendaAberta(null) : abrirAgenda(m))}
+                          style={{ marginTop: Space.sm, marginLeft: Space.sm, background: 'none', border: `1px solid ${Colors.doctor}`, color: Colors.doctor, borderRadius: Radius.md, padding: '4px 10px', fontSize: Font.xs, fontWeight: 600, cursor: 'pointer' }}
+                        >
+                          {agendaAberta === m.id ? 'Fechar agenda' : 'Editar agenda'}
+                        </button>
+                        {agendaAberta === m.id && (
+                          <div data-testid={`agenda-${m.id}`} style={{ marginTop: Space.sm }}>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                              {DIAS_SEMANA.map((nome, i) => (
+                                <label key={nome} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={agendaDias.includes(i)}
+                                    onChange={e => setAgendaDias(d => (e.target.checked ? [...d, i] : d.filter(x => x !== i)))}
+                                  />
+                                  {nome.slice(0, 3)}
+                                </label>
+                              ))}
+                            </div>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: Space.sm, alignItems: 'center' }}>
+                              <label>Início <input type="time" value={agendaInicio} onChange={e => setAgendaInicio(e.target.value)} /></label>
+                              <label>Fim <input type="time" value={agendaFim} onChange={e => setAgendaFim(e.target.value)} /></label>
+                              <label>
+                                Consulta{' '}
+                                <select value={agendaSlot} onChange={e => setAgendaSlot(Number(e.target.value))}>
+                                  {[15, 20, 30, 45, 60].map(n => <option key={n} value={n}>{n} min</option>)}
+                                </select>
+                              </label>
+                            </div>
+                            <div style={{ display: 'flex', gap: 8, marginTop: Space.sm }}>
+                              <button type="button" disabled={actionId === m.id} onClick={() => salvarAgenda(m, true)}
+                                style={{ background: Colors.doctor, color: '#fff', border: 'none', borderRadius: Radius.md, padding: '6px 12px', fontSize: Font.xs, fontWeight: 600, cursor: 'pointer' }}>
+                                Salvar horários
+                              </button>
+                              <button type="button" disabled={actionId === m.id} onClick={() => salvarAgenda(m, false)}
+                                style={{ background: 'none', color: Colors.warning, border: `1px solid ${Colors.warning}`, borderRadius: Radius.md, padding: '6px 12px', fontSize: Font.xs, fontWeight: 600, cursor: 'pointer' }}>
+                                Desativar agenda
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                   </Card>
