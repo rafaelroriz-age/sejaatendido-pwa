@@ -47,6 +47,11 @@ const TermsConditions = lazy(() => import('./pages/TermsConditions'));
 const TermsOfUse = lazy(() => import('./pages/TermsOfUse'));
 const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy'));
 const Lgpd = lazy(() => import('./pages/Lgpd'));
+const Ajuda = lazy(() => import('./pages/Ajuda'));
+const AjudaNovo = lazy(() => import('./pages/AjudaNovo'));
+const AjudaChamado = lazy(() => import('./pages/AjudaChamado'));
+const AdminChamados = lazy(() => import('./pages/AdminChamados'));
+const AdminChamadoDetalhe = lazy(() => import('./pages/AdminChamadoDetalhe'));
 
 function PageLoader() {
   return (
@@ -235,6 +240,11 @@ export default function App() {
         <Route path="/repasse/:id" element={<ProtectedRoute allow={['MEDICO']}><RepasseDetail /></ProtectedRoute>} />
         <Route path="/crm-validation" element={<ProtectedRoute allow={['MEDICO']}><CrmValidation /></ProtectedRoute>} />
         <Route path="/doctor/schedule" element={<ProtectedRoute allow={['MEDICO']}><DoctorSchedule /></ProtectedRoute>} />
+        <Route path="/ajuda" element={<ProtectedRoute allow={['PACIENTE', 'MEDICO']}><Ajuda /></ProtectedRoute>} />
+        <Route path="/ajuda/novo" element={<ProtectedRoute allow={['PACIENTE', 'MEDICO']}><AjudaNovo /></ProtectedRoute>} />
+        <Route path="/ajuda/chamados/:id" element={<ProtectedRoute allow={['PACIENTE', 'MEDICO']}><AjudaChamado /></ProtectedRoute>} />
+        <Route path="/admin/chamados" element={<ProtectedRoute allow={['ADMIN']}><AdminChamados /></ProtectedRoute>} />
+        <Route path="/admin/chamados/:id" element={<ProtectedRoute allow={['ADMIN']}><AdminChamadoDetalhe /></ProtectedRoute>} />
 
         {/* 404 fallback with telemetry */}
         <Route path="*" element={<NotFound />} />

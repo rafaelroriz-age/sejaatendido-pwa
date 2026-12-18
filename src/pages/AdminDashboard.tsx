@@ -315,6 +315,14 @@ export default function AdminDashboard() {
             <Icon name="lock" color={Colors.error} size={18} />
             <span style={{ fontSize: Font.xs + 1, fontWeight: 700, color: Colors.textPrimary }}>Lista de bloqueio</span>
           </button>
+          <button
+            onClick={() => navigate('/admin/chamados')}
+            aria-label="Abrir fila de chamados de suporte"
+            style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: Colors.card, borderRadius: Radius.lg, padding: 14, border: `1px solid ${Colors.border}`, cursor: 'pointer', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}
+          >
+            <Icon name="clipboard-list" color={Colors.info} size={18} />
+            <span style={{ fontSize: Font.xs + 1, fontWeight: 700, color: Colors.textPrimary }}>Chamados</span>
+          </button>
         </div>
 
         <div role="tablist" aria-label="Seções do painel" style={{ display: 'flex', gap: 4, backgroundColor: Colors.inputBg, borderRadius: Radius.md, padding: 4, marginBottom: Space.lg, overflowX: 'auto' }}>

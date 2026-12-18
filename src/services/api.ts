@@ -1760,4 +1760,111 @@ export async function iniciarChat(consultaId: string): Promise<{ chatId: string 
   return r.data;
 }
 
+// ── Suporte por chamados (backend: /api/tickets e /admin/tickets, atrás de ENABLE_TICKETS) ──
+export type TicketCategoria =
+  | 'PAGAMENTO_REEMBOLSO' | 'MEDICO_NAO_COMPARECEU' | 'PACIENTE_NAO_COMPARECEU' | 'LINK_VIDEO'
+  | 'PROBLEMA_TECNICO' | 'CADASTRO_CRM' | 'REPASSE' | 'CONDUTA' | 'LGPD_TITULAR' | 'OUTRO';
+export type TicketStatus = 'ABERTO' | 'EM_ATENDIMENTO' | 'AGUARDANDO_USUARIO' | 'RESOLVIDO' | 'FECHADO';
+export type TicketPrioridade = 'BAIXA' | 'NORMAL' | 'ALTA' | 'URGENTE';
+
+export interface TicketResumo {
+  id: string;
+  protocolo: string;
+  consultaId?: string | null;
+  categoria: TicketCategoria;
+  prioridade: TicketPrioridade;
+  status: TicketStatus;
+  assunto: string;
+  prazoPrimeiraResposta: string;
+  prazoResolucao: string;
+  primeiraRespostaEm?: string | null;
+  resolvidoEm?: string | null;
+  notaAtendimento?: number | null;
+  criadoEm: string;
+  atualizadoEm: string;
+  vencido?: boolean;
+  usuario?: { id: string; nome: string; tipo: string; email?: string };
+}
+
+export interface TicketMensagemItem {
+  id: string;
+  autorTipo: 'USUARIO' | 'ADMIN' | 'SISTEMA';
+  mensagem: string;
+  interna?: boolean;
+  criadoEm: string;
+}
+
+export interface TicketDetalhe extends TicketResumo {
+  mensagens: TicketMensagemItem[];
+}
+
+/**
+ * Com ENABLE_TICKETS desligada o backend responde 404 "Rota não encontrada" em /api/tickets*.
+ * Um 404 "Chamado não encontrado" (id inexistente) NÃO conta: é erro normal da tela.
+ */
+export function suporteIndisponivel(error: unknown): boolean {
+  if (!axios.isAxiosError(error) || error.response?.status !== 404) return false;
+  const msg = (error.response?.data as { erro?: string } | undefined)?.erro;
+  return !msg || msg === 'Rota não encontrada';
+}
+
+export async function fetchMeusChamados(): Promise<TicketResumo[]> {
+  const r = await api.get('/api/tickets');
+  return Array.isArray(r.data?.tickets) ? r.data.tickets : [];
+}
+
+export async function fetchChamado(id: string): Promise<TicketDetalhe> {
+  const r = await api.get(`/api/tickets/${id}`);
+  return r.data.ticket;
+}
+
+export async function abrirChamado(data: {
+  categoria: TicketCategoria;
+  assunto: string;
+  mensagem: string;
+  consultaId?: string | null;
+}): Promise<{ ticket: { id: string; protocolo: string }; existente: boolean }> {
+  const body = { ...data, consultaId: data.consultaId || undefined };
+  const r = await api.post('/api/tickets', body);
+  return r.data;
+}
+
+export async function responderChamado(id: string, mensagem: string): Promise<void> {
+  await api.post(`/api/tickets/${id}/mensagens`, { mensagem });
+}
+
+export async function avaliarChamado(id: string, nota: number): Promise<void> {
+  await api.post(`/api/tickets/${id}/avaliacao`, { nota });
+}
+
+export async function fetchChamadosAdmin(filtros: {
+  status?: TicketStatus;
+  vencidos?: boolean;
+} = {}): Promise<{ total: number; itens: TicketResumo[] }> {
+  const params: Record<string, string> = {};
+  if (filtros.status) params.status = filtros.status;
+  if (filtros.vencidos) params.vencidos = 'true';
+  const r = await api.get('/admin/tickets', { params });
+  return { total: r.data?.total ?? 0, itens: Array.isArray(r.data?.itens) ? r.data.itens : [] };
+}
+
+export async function fetchChamadoAdmin(id: string): Promise<TicketDetalhe> {
+  const r = await api.get(`/admin/tickets/${id}`);
+  return r.data.ticket;
+}
+
+export async function responderChamadoAdmin(
+  id: string,
+  data: { mensagem: string; interna?: boolean; status?: TicketStatus },
+): Promise<void> {
+  await api.post(`/admin/tickets/${id}/mensagens`, data);
+}
+
+export async function atualizarChamadoAdmin(
+  id: string,
+  data: { status?: TicketStatus; prioridade?: TicketPrioridade },
+): Promise<void> {
+  await api.patch(`/admin/tickets/${id}`, data);
+}
+
 export default api;

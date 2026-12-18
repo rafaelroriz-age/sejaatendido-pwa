@@ -11,6 +11,7 @@ import { formatConsultaDate, formatConsultaTime, toSaoPauloYmd, todayIsoInSaoPau
 import { isConsultaAceita, isConsultaConcluida, isConsultaPendente, podeFinalizarConsulta } from '../constants/consultaStatus';
 import { getConsultaEstado, podeMostrarEntrada } from '../utils/consultaState';
 import { EntrarNaConsultaLink, EstadoConsulta, LinkDaSalaMedico } from '../components/ConsultaConexao';
+import PrecisoDeAjuda from '../components/PrecisoDeAjuda';
 import Colors, { Font, Space, Radius, Gradients } from '../theme/colors';
 import Avatar from '../components/Avatar';
 import Badge from '../components/Badge';
@@ -309,6 +310,7 @@ export default function DoctorDashboard() {
                 onSalvo={(link) => setConsultas(prev => prev.map(x => x.id === c.id ? { ...x, meetLink: link } : x))}
               />
             )}
+            <PrecisoDeAjuda consulta={c} papel="MEDICO" />
             <div style={{ display: 'flex', gap: 10, marginTop: Space.md }}>
               {(() => {
                 const isPending = isConsultaPendente(c.status);
@@ -361,6 +363,7 @@ export default function DoctorDashboard() {
             { l: 'Ganhos', icon: 'dollar-sign' as IconName, color: Colors.success, bg: Colors.successLight, path: '/earnings' },
             { l: 'Conta', icon: 'landmark' as IconName, color: Colors.info, bg: '#E3F2FD', path: '/bank-details' },
             { l: 'Perfil', icon: 'user' as IconName, color: Colors.warning, bg: Colors.warningLight, path: '/profile' },
+            { l: 'Ajuda', icon: 'clipboard-list' as IconName, color: Colors.info, bg: '#E3F2FD', path: '/ajuda' },
           ].map(a => (
             <button key={a.l} type="button" onClick={() => a.path && navigate(a.path)}
               style={{ flex: '1 1 80px', backgroundColor: Colors.card, borderRadius: Radius.lg, padding: Space.lg, textAlign: 'center', cursor: a.path ? 'pointer' : 'default', boxShadow: '0 2px 6px rgba(0,0,0,0.04)', border: 'none', fontFamily: 'inherit' }}
