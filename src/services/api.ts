@@ -790,6 +790,9 @@ export interface AdminMedico {
   especialidades?: string[];
   usuarioId?: string;
   usuario: { id?: string; nome: string; email: string };
+  /** Só vem em `GET /admin/medicos`: o que o paciente enxerga deste médico. */
+  disponibilidades?: Array<{ diaSemana: number; horaInicio: string; horaFim: string; duracaoSlot: number; ativo: boolean }>;
+  visibilidade?: { aprovado: boolean; especialidade: boolean; agendaAtiva: boolean; visivel: boolean; motivos: string[] };
 }
 
 export interface AdminUsuario {
@@ -863,6 +866,10 @@ export async function fetchAdminMedicos(): Promise<AdminMedico[]> {
 
 export async function aprovarMedico(id: string): Promise<void> {
   await api.post(`/admin/medicos/${id}/aprovar`);
+}
+
+export async function definirEspecialidadesMedico(id: string, especialidades: string[]): Promise<void> {
+  await api.patch(`/admin/medicos/${id}/especialidades`, { especialidades });
 }
 
 export async function rejeitarMedico(id: string, motivo: string): Promise<void> {

@@ -21,6 +21,7 @@ const api = vi.hoisted(() => ({
   fetchAdminMedicos: vi.fn(),
   aprovarMedico: vi.fn(),
   rejeitarMedico: vi.fn(),
+  definirEspecialidadesMedico: vi.fn(),
   fetchAdminConsultas: vi.fn(),
   fetchAdminUsuarios: vi.fn(),
   deleteAdminUsuario: vi.fn(),
@@ -64,6 +65,25 @@ describe('AdminDashboard', () => {
     expect(document.activeElement).toBe(screen.getAllByRole('tab')[1]);
     fireEvent.keyDown(screen.getAllByRole('tab')[1], { key: 'ArrowLeft' });
     await waitFor(() => expect(screen.getAllByRole('tab')[0]).toHaveAttribute('aria-selected', 'true'));
+  });
+
+  it('aba Médicos mostra visibilidade e permite definir a especialidade', async () => {
+    const sem = medico('m9', 'Arthur', {
+      status: 'APROVADO',
+      especialidades: [],
+      disponibilidades: [],
+      visibilidade: { aprovado: true, especialidade: false, agendaAtiva: false, visivel: false, motivos: ['Sem horário ativo na agenda'] },
+    });
+    api.fetchAdminMedicos.mockResolvedValue([sem]);
+    api.definirEspecialidadesMedico.mockResolvedValue(undefined);
+    vi.mocked(promptDialog).mockReset().mockResolvedValue('Cardiologia, Clínica Geral');
+    await renderPage();
+    fireEvent.click(screen.getAllByRole('tab')[1]);
+    const box = await screen.findByTestId('visibilidade-m9');
+    expect(box).toHaveTextContent('Não aparece para o paciente');
+    expect(box).toHaveTextContent('Sem horário ativo na agenda');
+    fireEvent.click(within(box).getByRole('button', { name: 'Definir especialidade' }));
+    await waitFor(() => expect(api.definirEspecialidadesMedico).toHaveBeenCalledWith('m9', ['Cardiologia', 'Clínica Geral']));
   });
 
   it('CPF aparece mascarado, nunca integral', async () => {

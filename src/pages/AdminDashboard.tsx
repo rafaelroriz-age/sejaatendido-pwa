@@ -9,6 +9,7 @@ import {
   fetchAdminMedicos,
   aprovarMedico,
   rejeitarMedico,
+  definirEspecialidadesMedico,
   fetchAdminConsultas,
   fetchAdminUsuarios,
   deleteAdminUsuario,
@@ -35,6 +36,8 @@ import {
   isConsultaRecusada,
 } from '../constants/consultaStatus';
 import { formatConsultaDate, formatConsultaDateTime } from '../utils/datetime';
+
+const DIAS_SEMANA = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 
 type Tab = 'pendentes' | 'medicos' | 'consultas' | 'usuarios';
 const TAB_ORDER: Tab[] = ['pendentes', 'medicos', 'consultas', 'usuarios'];
@@ -215,6 +218,24 @@ export default function AdminDashboard() {
       await alertDialog('Médico rejeitado.', 'Sucesso');
     } catch (error) {
       showErrorAlert(error, 'Erro ao rejeitar médico');
+    } finally { setActionId(null); }
+  }
+
+  async function handleDefinirEspecialidade(m: AdminMedico) {
+    const valor = await promptDialog(
+      'Informe a(s) especialidade(s), separadas por vírgula:',
+      'Especialidade do médico',
+      (m.especialidades ?? []).join(', '),
+    );
+    if (valor === null) return;
+    const lista = valor.split(',').map(e => e.trim()).filter(Boolean);
+    if (!lista.length) { await alertDialog('Informe ao menos uma especialidade.'); return; }
+    setActionId(m.id);
+    try {
+      await definirEspecialidadesMedico(m.id, lista);
+      setMedicos(await fetchAdminMedicos());
+    } catch (error) {
+      showErrorAlert(error, 'Erro ao definir especialidade');
     } finally { setActionId(null); }
   }
 
@@ -420,6 +441,32 @@ export default function AdminDashboard() {
                       </div>
                       <StatusBadge status={m.status} />
                     </div>
+                    {m.visibilidade && (
+                      <div data-testid={`visibilidade-${m.id}`} style={{ marginTop: Space.sm, paddingTop: Space.sm, borderTop: `1px solid ${Colors.border}`, fontSize: Font.xs, color: Colors.textSecondary }}>
+                        <div style={{ fontWeight: 700, color: m.visibilidade.visivel ? Colors.success : Colors.warning }}>
+                          {m.visibilidade.visivel ? 'Visível ao paciente' : 'Não aparece para o paciente'}
+                        </div>
+                        <div style={{ marginTop: 2 }}>
+                          Especialidade: {(m.especialidades ?? []).length ? (m.especialidades ?? []).join(', ') : 'não informada'} · Agenda ativa: {m.visibilidade.agendaAtiva ? 'sim' : 'não'}
+                        </div>
+                        {(m.disponibilidades ?? []).filter(d => d.ativo).map(d => (
+                          <div key={`${d.diaSemana}-${d.horaInicio}`} style={{ marginTop: 2 }}>
+                            {DIAS_SEMANA[d.diaSemana] ?? d.diaSemana}: {d.horaInicio}–{d.horaFim} ({d.duracaoSlot} min)
+                          </div>
+                        ))}
+                        {m.visibilidade.motivos.map(motivo => (
+                          <div key={motivo} style={{ marginTop: 2, color: Colors.warning }}>• {motivo}</div>
+                        ))}
+                        <button
+                          type="button"
+                          disabled={actionId === m.id}
+                          onClick={() => handleDefinirEspecialidade(m)}
+                          style={{ marginTop: Space.sm, background: 'none', border: `1px solid ${Colors.doctor}`, color: Colors.doctor, borderRadius: Radius.md, padding: '4px 10px', fontSize: Font.xs, fontWeight: 600, cursor: 'pointer' }}
+                        >
+                          {(m.especialidades ?? []).length ? 'Alterar especialidade' : 'Definir especialidade'}
+                        </button>
+                      </div>
+                    )}
                   </Card>
                 ))
             )}
