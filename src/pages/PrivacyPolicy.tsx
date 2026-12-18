@@ -96,7 +96,7 @@ export default function PrivacyPolicy() {
               <p style={paragraphStyle}>Com o profissional escolhido (dados do paciente necessários ao atendimento) e com o paciente (identificação do profissional).</p>
               <p style={paragraphStyle}>Com provedores de infraestrutura e banco de dados: Render (servidor da plataforma) e GitHub Pages (hospedagem do site).</p>
               <p style={paragraphStyle}>Com o provedor de pagamento Asaas.</p>
-              <p style={paragraphStyle}>Com provedores de autenticação e comunicação, como o Google Meet (videochamada) e o WhatsApp (quando você usa esse canal). Esses serviços seguem também as próprias políticas de privacidade.</p>
+              <p style={paragraphStyle}>Com provedores de autenticação e comunicação, como o serviço de videochamada escolhido pelo médico (Google Meet ou Zoom, por exemplo) e o WhatsApp (quando você usa esse canal). Esses serviços seguem também as próprias políticas de privacidade.</p>
               <p style={paragraphStyle}>Com autoridades públicas, quando houver obrigação legal.</p>
             </Section>
 
