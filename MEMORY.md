@@ -12,6 +12,7 @@
 
 ## Aprendizados
 
+- Tela Notificacoes: um numero guardado so no aparelho parecia salvo e o botao ficava em "Sem alteracoes". Com o cadastro sem telefone, a tela avisa e libera o salvar (2026-12-19).
 - O codigo atual usa /v1 para pagamentos e polling por syncPagamento no fluxo principal.
 - Fallbacks de endpoint reduzem quebra imediata, mas escondem divergencias de contrato se nao houver governanca.
 - Quantidade fixa de slots em texto de marketing pode divergir da logica real (slots dinamicos/fallback).
