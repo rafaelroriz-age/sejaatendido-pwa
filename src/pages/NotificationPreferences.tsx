@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getUser } from '../storage/localStorage';
-import { fetchPreferenciasNotificacao, fetchPerfil, registerPushToken, savePreferenciasNotificacao, testarNotificacaoWhatsapp } from '../services/api';
+import { getUser, saveUser } from '../storage/localStorage';
+import { fetchPreferenciasNotificacao, fetchPerfil, registerPushToken, savePerfil, savePreferenciasNotificacao, testarNotificacaoWhatsapp } from '../services/api';
 import { handleApiError } from '../utils/errorHandler';
-import { maskPhone } from '../utils/phone';
+import { maskPhone, telefoneLocal } from '../utils/phone';
 import Colors from '../theme/colors';
 import { Icon } from '../components/Icon';
 import { useVoltar } from '../hooks/useVoltar';
@@ -76,6 +76,8 @@ export default function NotificationPreferences() {
   const [whatsappTestError, setWhatsappTestError] = useState('');
   const [pushWebNote, setPushWebNote] = useState('');
   const [loadError, setLoadError] = useState('');
+  // Telefone do cadastro (dígitos): é para ele que o servidor envia as mensagens.
+  const [telefonePerfil, setTelefonePerfil] = useState('');
 
   useEffect(() => { loadData(); }, []);
 
@@ -93,13 +95,14 @@ export default function NotificationPreferences() {
         fetchPreferenciasNotificacao(),
         fetchPerfil().catch(() => null),
       ]);
-      const phoneFromProfile = perfil?.telefone?.replace(/\D/g, '') ?? '';
+      const phoneFromProfile = telefoneLocal(perfil?.telefone);
+      setTelefonePerfil(phoneFromProfile);
       if (savedPrefs) {
-        // pre-fill whatsappNumber from profile phone if prefs don't have one yet
+        // o telefone do cadastro vale mais que um número antigo guardado só neste aparelho
         setPrefs({
           ...DEFAULT_PREFS,
           ...savedPrefs,
-          whatsappNumber: savedPrefs.whatsappNumber || maskPhone(phoneFromProfile),
+          whatsappNumber: maskPhone(phoneFromProfile || telefoneLocal(savedPrefs.whatsappNumber)),
         });
       } else if (phoneFromProfile) {
         setPrefs(prev => ({ ...prev, whatsappNumber: maskPhone(phoneFromProfile) }));
@@ -124,6 +127,24 @@ export default function NotificationPreferences() {
     setSaveLocalOnly(false);
     setSaveError('');
     try {
+      // O número só vale se for para o cadastro: preferências não mudam para onde o servidor envia.
+      const numero = prefs.whatsappNumber.replace(/\D/g, '');
+      const trocouNumero = prefs.whatsappEnabled && numero !== telefonePerfil;
+      if (trocouNumero) {
+        const user = await getUser();
+        const perfil = await fetchPerfil().catch(() => null);
+        const nome = perfil?.nome ?? user?.nome;
+        let atualizado;
+        try {
+          atualizado = await savePerfil({ nome: nome as string, telefone: numero });
+        } catch (error) {
+          setSaveError(`Não foi possível salvar o número. ${handleApiError(error)}`);
+          return;
+        }
+        if (user) await saveUser({ ...user, telefone: atualizado?.telefone ?? numero });
+        setTelefonePerfil(numero);
+      }
+
       // Push é um passo à parte: negar a permissão (ou falhar o service worker)
       // não pode impedir a gravação das demais preferências.
       let pushOutcome: PushOutcome = 'skipped';
@@ -141,6 +162,9 @@ export default function NotificationPreferences() {
       setHasChanges(false);
       if (pushOutcome === 'denied') {
         setSaveMsg('Preferências salvas, mas a permissão de notificação do navegador foi negada.');
+      } else if (soLocal && trocouNumero) {
+        setSaveMsg('Número salvo no seu cadastro. As demais preferências ficaram apenas neste dispositivo.');
+        setSaveLocalOnly(true);
       } else if (soLocal) {
         setSaveMsg('Preferências salvas apenas neste dispositivo: o servidor ainda não está disponível para guardá-las.');
         setSaveLocalOnly(true);
@@ -298,10 +322,10 @@ export default function NotificationPreferences() {
               <label style={{ fontSize: 13, fontWeight: 700, color: Colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, display: 'block', marginBottom: 8 }}>Número do WhatsApp</label>
               <input value={prefs.whatsappNumber} onChange={e => updatePref('whatsappNumber', maskPhone(e.target.value))} placeholder="(00) 90000-0000" style={inputStyle} />
               <p style={{ fontSize: 12, color: Colors.textMuted, marginTop: 8, lineHeight: '18px' }}>
-                Esta configuração salva sua preferência no app. O envio automático de mensagens de WhatsApp depende da integração operacional do backend.
+                Este é o telefone do seu cadastro, o mesmo do Perfil. Ao salvar, as mensagens passam a ir para este número.
               </p>
               <p style={{ fontSize: 12, color: Colors.textMuted, marginTop: 4, lineHeight: '18px' }}>
-                O botão de teste usa o telefone salvo no seu perfil para refletir o comportamento de produção.
+                O botão de teste usa o número já salvo.
               </p>
               <button
                 onClick={handleTestWhatsapp}

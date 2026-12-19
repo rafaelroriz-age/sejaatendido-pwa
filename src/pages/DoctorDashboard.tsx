@@ -127,6 +127,9 @@ export default function DoctorDashboard() {
       void loadConsultas();
     } catch (error) {
       showErrorAlert(error, 'Erro ao atualizar consulta');
+      // Aceite recusado por falta de WhatsApp: leva direto ao campo que resolve.
+      const resposta = (error as { response?: { status?: number; data?: { erro?: string } } })?.response;
+      if (resposta?.status === 409 && /cadastre seu whatsapp/i.test(resposta.data?.erro ?? '')) navigate('/profile');
     }
   }
 
