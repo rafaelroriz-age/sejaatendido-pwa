@@ -78,6 +78,8 @@ export default function NotificationPreferences() {
   const [loadError, setLoadError] = useState('');
   // Telefone do cadastro (dígitos): é para ele que o servidor envia as mensagens.
   const [telefonePerfil, setTelefonePerfil] = useState('');
+  // true = o servidor respondeu e o cadastro está sem telefone.
+  const [cadastroSemTelefone, setCadastroSemTelefone] = useState(false);
 
   useEffect(() => { loadData(); }, []);
 
@@ -97,6 +99,13 @@ export default function NotificationPreferences() {
       ]);
       const phoneFromProfile = telefoneLocal(perfil?.telefone);
       setTelefonePerfil(phoneFromProfile);
+      const semTelefone = !!perfil && !phoneFromProfile;
+      setCadastroSemTelefone(semTelefone);
+      // Número guardado só neste aparelho aparece preenchido, mas o servidor não o tem:
+      // o botão precisa ficar ativo para gravá-lo, sem o usuário ter de redigitar.
+      if (semTelefone && savedPrefs?.whatsappEnabled && telefoneLocal(savedPrefs.whatsappNumber).length >= 10) {
+        setHasChanges(true);
+      }
       if (savedPrefs) {
         // o telefone do cadastro vale mais que um número antigo guardado só neste aparelho
         setPrefs({
@@ -143,6 +152,7 @@ export default function NotificationPreferences() {
         }
         if (user) await saveUser({ ...user, telefone: atualizado?.telefone ?? numero });
         setTelefonePerfil(numero);
+        setCadastroSemTelefone(false);
       }
 
       // Push é um passo à parte: negar a permissão (ou falhar o service worker)
@@ -321,6 +331,11 @@ export default function NotificationPreferences() {
             <div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${Colors.borderLight}` }}>
               <label style={{ fontSize: 13, fontWeight: 700, color: Colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, display: 'block', marginBottom: 8 }}>Número do WhatsApp</label>
               <input value={prefs.whatsappNumber} onChange={e => updatePref('whatsappNumber', maskPhone(e.target.value))} placeholder="(00) 90000-0000" style={inputStyle} />
+              {cadastroSemTelefone && prefs.whatsappNumber.replace(/\D/g, '').length >= 10 && (
+                <p data-testid="numero-nao-salvo" style={{ fontSize: 13, fontWeight: 700, color: Colors.errorText, marginTop: 8, lineHeight: '18px' }}>
+                  Este número ainda não está no seu cadastro e você não recebe mensagens. Toque em Salvar Preferências.
+                </p>
+              )}
               <p style={{ fontSize: 12, color: Colors.textMuted, marginTop: 8, lineHeight: '18px' }}>
                 Este é o telefone do seu cadastro, o mesmo do Perfil. Ao salvar, as mensagens passam a ir para este número.
               </p>
