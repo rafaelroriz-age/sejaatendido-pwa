@@ -27,3 +27,8 @@
 - Validar estrategia unica de service worker/push web.
 - Decidir se paginas de retorno de pagamento devem executar syncPagamento automaticamente.
 - Completar dados legais reais em src/config/legal.ts.
+
+## 2026-12-19 — Telefone do medico
+
+- O backend nao tem rota de preferencias de notificacao (404): o que a tela Notificacoes guarda fica so no aparelho. O numero de WhatsApp dela agora grava no cadastro (`PUT /usuarios/me`).
+- Medico sem telefone nao aceita consulta (409): o painel leva ao Perfil, que abre em edicao.

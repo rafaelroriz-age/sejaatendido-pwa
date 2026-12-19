@@ -21,7 +21,8 @@ export function maskPhone(
   value: string,
   opts: { abreParentesePeloVazio?: boolean } = {},
 ): string {
-  const d = value.replace(/\D/g, '').slice(0, 11);
+  // Colar ou autopreencher "+55 61 99999-9999" não pode virar DDD 55 com o número cortado.
+  const d = value.replace(/^\s*\+55/, '').replace(/\D/g, '').slice(0, 11);
   if (d.length === 0) return opts.abreParentesePeloVazio ? '(' : '';
   if (d.length <= 2) return `(${d}`;
   if (d.length <= 6) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
@@ -29,4 +30,10 @@ export function maskPhone(
   // 11 dígitos: celular, hífen após o 5º dígito do número.
   const corte = d.length === 11 ? 7 : 6;
   return `(${d.slice(0, 2)}) ${d.slice(2, corte)}-${d.slice(corte)}`;
+}
+
+/** Telefone vindo do servidor: dígitos sem o código do país (55), para exibir com `maskPhone`. */
+export function telefoneLocal(value: string | null | undefined): string {
+  const d = String(value ?? '').replace(/\D/g, '');
+  return (d.length === 12 || d.length === 13) && d.startsWith('55') ? d.slice(2) : d;
 }

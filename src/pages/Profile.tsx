@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { formatRoleLabel } from '../utils/labels';
-import { maskPhone } from '../utils/phone';
+import { maskPhone, telefoneLocal } from '../utils/phone';
 import { getUser, saveUser, User } from '../storage/localStorage';
 import { performLogout } from '../utils/logout';
-import { fetchMedicoPerfil, savePerfil, updateMedicoPerfil, changePasswordRequest } from '../services/api';
+import { fetchMedicoPerfil, fetchPerfil, savePerfil, updateMedicoPerfil, changePasswordRequest } from '../services/api';
 import { handleApiError } from '../utils/errorHandler';
 import { validatePassword } from '../utils/password';
 import { confirmDialog } from '../utils/dialog';
@@ -47,6 +47,7 @@ export default function Profile() {
   const [telefone, setTelefone] = useState('');
   const [cpf, setCpf] = useState('');
   const [valorConsultaInput, setValorConsultaInput] = useState('');
+  const [valorConsultaSalvo, setValorConsultaSalvo] = useState('');
   // null = perfil do médico não carregou: não exige nem sobrescreve a especialidade.
   const [especialidadesSalvas, setEspecialidadesSalvas] = useState<string[] | null>(null);
   const [especialidade, setEspecialidade] = useState('');
@@ -75,13 +76,26 @@ export default function Profile() {
         if (u) {
           setNome(u.nome);
           setEmail(u.email);
-          setTelefone(maskPhone(u.telefone ?? ''));
+          setTelefone(maskPhone(telefoneLocal(u.telefone)));
           if (u.cpf) setCpf(applyCpfMask(u.cpf));
+
+          // O telefone pode ter mudado fora deste aparelho (admin, outro celular): vale o do servidor.
+          let telefoneAtual = telefoneLocal(u.telefone);
+          try {
+            const perfil = await fetchPerfil();
+            if (perfil?.telefone) {
+              telefoneAtual = telefoneLocal(perfil.telefone);
+              setTelefone(maskPhone(telefoneAtual));
+            }
+          } catch { /* sem rede: fica o telefone salvo no aparelho */ }
+          // Médico sem WhatsApp não consegue aceitar consultas: já abre o formulário para preencher.
+          if (u.tipo === 'MEDICO' && telefoneAtual.length < 10) setEditing(true);
 
           if (u.tipo === 'MEDICO') {
             try {
               const medico = await fetchMedicoPerfil();
               setValorConsultaInput(formatCentavosToBrlInput(medico.valorConsulta));
+              setValorConsultaSalvo(formatCentavosToBrlInput(medico.valorConsulta));
               setEspecialidadesSalvas(medico.especialidades ?? []);
               setEspecialidade(medico.especialidades?.[0] ?? '');
             } catch {
@@ -112,28 +126,21 @@ export default function Profile() {
         return;
       }
       const parsed = parseBrlInputToCentavos(valorConsultaInput);
-      if (parsed === null) {
-        setSaveError('Informe um valor de consulta válido. Exemplo: 150,00');
+      const foraDaFaixa = parsed === null || parsed < MIN_VALOR_CONSULTA_CENTAVOS || parsed > MAX_VALOR_CONSULTA_CENTAVOS;
+      // Só cobra o valor de quem mexeu nele: um valor antigo fora da faixa (ou que não carregou)
+      // não pode impedir a troca do telefone.
+      if (foraDaFaixa && valorConsultaInput !== valorConsultaSalvo) {
+        setSaveError(parsed === null
+          ? 'Informe um valor de consulta válido. Exemplo: 150,00'
+          : 'Informe um valor entre R$ 30,00 e R$ 1.500,00.');
         return;
       }
-      if (parsed < MIN_VALOR_CONSULTA_CENTAVOS || parsed > MAX_VALOR_CONSULTA_CENTAVOS) {
-        setSaveError('Informe um valor entre R$ 30,00 e R$ 1.500,00.');
-        return;
-      }
-      valorConsultaCentavos = parsed;
+      if (!foraDaFaixa) valorConsultaCentavos = parsed;
     }
 
     setSaving(true);
     try {
       const updated = await savePerfil({ nome: nome.trim(), cpf: user?.tipo === 'PACIENTE' ? cpf.replace(/\D/g, '') || undefined : undefined, telefone: telefone.replace(/\D/g, '') || undefined });
-      if (user?.tipo === 'MEDICO' && valorConsultaCentavos !== undefined) {
-        // Só envia a especialidade quando muda; as demais já cadastradas são mantidas.
-        const especialidades = especialidadesSalvas !== null && especialidade !== (especialidadesSalvas[0] ?? '')
-          ? [especialidade, ...especialidadesSalvas.slice(1).filter(e => e !== especialidade)]
-          : undefined;
-        await updateMedicoPerfil({ valorConsulta: valorConsultaCentavos, ...(especialidades ? { especialidades } : {}) });
-        if (especialidades) setEspecialidadesSalvas(especialidades);
-      }
       const updatedUser: User = {
         id: updated.id,
         nome: updated.nome,
@@ -146,10 +153,24 @@ export default function Profile() {
         crmUf: user?.crmUf,
       };
       await saveUser(updatedUser);
+      if (user?.tipo === 'MEDICO') {
+        // Só envia a especialidade quando muda; as demais já cadastradas são mantidas.
+        const especialidades = especialidadesSalvas !== null && especialidade !== (especialidadesSalvas[0] ?? '')
+          ? [especialidade, ...especialidadesSalvas.slice(1).filter(e => e !== especialidade)]
+          : undefined;
+        if (valorConsultaCentavos !== undefined || especialidades) {
+          await updateMedicoPerfil({
+            ...(valorConsultaCentavos !== undefined ? { valorConsulta: valorConsultaCentavos } : {}),
+            ...(especialidades ? { especialidades } : {}),
+          });
+          if (especialidades) setEspecialidadesSalvas(especialidades);
+          setValorConsultaSalvo(valorConsultaInput);
+        }
+      }
       setUser(updatedUser);
       setNome(updated.nome);
       setEmail(updated.email);
-      setTelefone(maskPhone(updatedUser.telefone ?? ''));
+      setTelefone(maskPhone(telefoneLocal(updatedUser.telefone)));
       setCpf(updatedUser.cpf ? applyCpfMask(updatedUser.cpf) : '');
       setEditing(false);
       setSaveMsg(user?.tipo === 'MEDICO' ? 'Perfil e valor da consulta atualizados com sucesso!' : 'Perfil atualizado com sucesso!');
@@ -235,6 +256,11 @@ export default function Profile() {
           <div style={{ marginBottom: 16 }}>
             <label htmlFor="perfil-telefone" style={labelStyle}>Telefone</label>
             <input id="perfil-telefone" value={telefone} onChange={e => setTelefone(maskPhone(e.target.value))} disabled={!editing} placeholder="(00) 00000-0000" inputMode="tel" style={{ ...inputStyle, color: editing ? Colors.textPrimary : Colors.textSecondary }} />
+            {user?.tipo === 'MEDICO' && editing && telefone.replace(/\D/g, '').length < 10 && (
+              <span style={{ fontSize: 12, color: Colors.errorText, marginTop: 6, display: 'block', fontWeight: 600 }}>
+                Informe seu WhatsApp com DDD e toque em Salvar Alterações. Sem ele você não consegue aceitar consultas.
+              </span>
+            )}
           </div>
           {user?.tipo === 'PACIENTE' && (
             <div style={{ marginBottom: 16 }}>
@@ -292,6 +318,9 @@ export default function Profile() {
                 Faixa permitida: R$ 30,00 a R$ 1.500,00.
               </span>
             </div>
+          )}
+          {!editing && (
+            <button type="button" onClick={() => setEditing(true)} style={{ width: '100%', backgroundColor: Colors.card, borderRadius: Radius.md, padding: Space.lg, border: `2px solid ${Colors.primary}`, color: Colors.primary, fontSize: 16, fontWeight: 700, cursor: 'pointer' }}>Editar dados</button>
           )}
           {editing && (
             <button onClick={handleSave} disabled={saving} style={{ width: '100%', backgroundColor: Colors.success, borderRadius: Radius.md, padding: Space.lg, border: 'none', color: '#fff', fontSize: 16, fontWeight: 700, cursor: saving ? 'not-allowed' : 'pointer', opacity: saving ? 0.6 : 1, boxShadow: `0 6px 12px ${Colors.success}59` }}>{saving ? 'Salvando...' : 'Salvar Alterações'}</button>
