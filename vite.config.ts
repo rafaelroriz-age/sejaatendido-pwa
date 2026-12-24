@@ -41,7 +41,20 @@ function contentSecurityPolicy(apiOrigin: string): Plugin {
   };
 }
 
+/** Homologação é pública (GitHub Pages): fora dos buscadores e com título próprio. */
+function marcaHomologacao(): Plugin {
+  return {
+    name: 'sejaatendido-homologacao',
+    transformIndexHtml(html) {
+      return html
+        .replace(/<title>[^<]*<\/title>/, '<title>[HOMOLOG] Seja Atendido</title>')
+        .replace(/<\/title>/, '</title>\n    <meta name="robots" content="noindex, nofollow" />');
+    },
+  };
+}
+
 export default defineConfig(() => {
+  const homologacao = process.env.VITE_AMBIENTE === 'homologacao';
   const apiUrl = process.env.VITE_API_URL || process.env.NEXT_PUBLIC_API_URL || 'https://sejaatendido-backend.onrender.com';
   const apiOrigin = new URL(apiUrl).origin;
 
@@ -50,6 +63,7 @@ export default defineConfig(() => {
     plugins: [
       react(),
       contentSecurityPolicy(apiOrigin),
+      homologacao && marcaHomologacao(),
       VitePWA({
       registerType: 'autoUpdate',
       // Worker próprio para tratar push/notificationclick; o precache e o
@@ -68,6 +82,7 @@ export default defineConfig(() => {
         orientation: 'portrait',
         scope: '/',
         start_url: '/',
+        ...(homologacao ? { name: 'Seja Atendido (homologação)', short_name: 'SA Homolog' } : {}),
         icons: [
           { src: 'logo192.png', sizes: '192x192', type: 'image/png' },
           { src: 'logo512.png', sizes: '512x512', type: 'image/png' },

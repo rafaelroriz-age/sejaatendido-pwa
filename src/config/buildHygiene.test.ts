@@ -45,6 +45,18 @@ describe('deploy: FRONTEND_URL chega ao bundle', () => {
     );
   });
 
+  it('deploy-homolog.yml usa o backend de homologação, marca o ambiente e barra a API de produção', () => {
+    const wf = read('.github/workflows/deploy-homolog.yml');
+    expect(wf).toContain("|| 'https://sejaatendido-backend-staging.onrender.com'");
+    expect(wf).toMatch(/VITE_AMBIENTE:\s*homologacao/);
+    expect(wf).toContain('*sejaatendido-backend.onrender.com*');
+    expect(wf).not.toContain('sejaatendido-staging-backend');
+  });
+
+  it('deploy.yml (produção) não liga a marca de homologação', () => {
+    expect(read('.github/workflows/deploy.yml')).not.toContain('VITE_AMBIENTE');
+  });
+
   it('src/config/api.ts lê VITE_FRONTEND_URL (única forma de o Vite expor ao bundle)', () => {
     expect(read('src/config/api.ts')).toContain('import.meta.env.VITE_FRONTEND_URL');
   });

@@ -19,7 +19,13 @@ jobs:
       - name: Preflight (secrets/config)
         env:
           HOMOLOG_DEPLOY_TOKEN: ${{ secrets.HOMOLOG_DEPLOY_TOKEN }}
+          API_URL: ${{ secrets.VITE_API_URL_STAGING || 'https://sejaatendido-backend-staging.onrender.com' }}
         run: |
+          case "$API_URL" in
+            *sejaatendido-backend.onrender.com*|*//api.sejaatendido.com.br*)
+              echo "::error::A homologação não pode usar a API de produção. Corrija o secret VITE_API_URL_STAGING."
+              exit 1 ;;
+          esac
           if [ -z "$HOMOLOG_DEPLOY_TOKEN" ]; then
             echo "::error::Secret HOMOLOG_DEPLOY_TOKEN ausente. Configure em Settings > Secrets and variables > Actions."
             exit 1
@@ -39,13 +45,14 @@ jobs:
         run: npm run build
         env:
           # URL do backend de STAGING — adicione o secret VITE_API_URL_STAGING no repo original
-          VITE_API_URL: ${{ secrets.VITE_API_URL_STAGING || 'https://sejaatendido-staging-backend.onrender.com' }}
+          VITE_API_URL: ${{ secrets.VITE_API_URL_STAGING || 'https://sejaatendido-backend-staging.onrender.com' }}
           # Mesmo domínio escrito no CNAME abaixo; o Vite só expõe VITE_* ao bundle.
           VITE_FRONTEND_URL: 'https://homolog.sejaatendido.com.br'
           VITE_MOCK: 'false'
           VITE_VAPID_PUBLIC_KEY: ${{ secrets.VITE_VAPID_PUBLIC_KEY }}
           VITE_ASAAS_TOKENIZATION_KEY: ${{ secrets.VITE_ASAAS_TOKENIZATION_KEY_SANDBOX }}
           VITE_ASAAS_ENV: sandbox
+          VITE_AMBIENTE: homologacao
 
       - name: Preparar dist (CNAME + 404 fallback)
         run: |

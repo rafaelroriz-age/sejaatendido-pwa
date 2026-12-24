@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import FaixaHomologacao from './components/FaixaHomologacao';
 import './styles/global.css';
 import { installGlobalErrorHandlers } from './utils/globalErrorHandlers';
 import { installChunkReload } from './utils/chunkReload';
@@ -24,6 +25,7 @@ async function prepare() {
 prepare().then(() => {
   ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
+      {import.meta.env.VITE_AMBIENTE === 'homologacao' && <FaixaHomologacao />}
       <App />
     </React.StrictMode>,
   );
