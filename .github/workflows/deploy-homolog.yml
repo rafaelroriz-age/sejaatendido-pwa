@@ -40,6 +40,8 @@ jobs:
         env:
           # URL do backend de STAGING — adicione o secret VITE_API_URL_STAGING no repo original
           VITE_API_URL: ${{ secrets.VITE_API_URL_STAGING || 'https://sejaatendido-staging-backend.onrender.com' }}
+          # Mesmo domínio escrito no CNAME abaixo; o Vite só expõe VITE_* ao bundle.
+          VITE_FRONTEND_URL: 'https://homolog.sejaatendido.com.br'
           VITE_MOCK: 'false'
           VITE_VAPID_PUBLIC_KEY: ${{ secrets.VITE_VAPID_PUBLIC_KEY }}
           VITE_ASAAS_TOKENIZATION_KEY: ${{ secrets.VITE_ASAAS_TOKENIZATION_KEY_SANDBOX }}

@@ -35,7 +35,7 @@ export default function Button({ title, onClick, variant = 'primary', loading = 
         ...style,
       }}
     >
-      {loading ? <div className="spinner" /> : title}
+      {loading ? <div className={variant === 'primary' ? 'spinner' : 'spinner spinner--primary'} /> : title}
     </button>
   );
 }

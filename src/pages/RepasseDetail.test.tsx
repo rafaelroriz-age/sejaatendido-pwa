@@ -49,7 +49,7 @@ describe('RepasseDetail', () => {
 
     expect(await screen.findByText('R$ 150,00')).toBeInTheDocument();
     await waitFor(() => expect(fetchRepasseByIdMock).toHaveBeenCalledWith('repasse-001'));
-    expect(screen.queryByText(/Nao foi possivel carregar/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Não foi possível carregar/i)).not.toBeInTheDocument();
   });
 
   it('busca na API quando nao ha state (acesso direto/link profundo)', async () => {
@@ -64,7 +64,7 @@ describe('RepasseDetail', () => {
     fetchRepasseByIdMock.mockRejectedValue(new Error('falha'));
     renderDetail(undefined);
 
-    expect(await screen.findByText(/Nao foi possivel carregar os detalhes do repasse/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Não foi possível carregar os detalhes do repasse/i)).toBeInTheDocument();
     expect(screen.getByText('Tentar novamente')).toBeInTheDocument();
   });
 });

@@ -124,12 +124,40 @@ describe('Earnings — repasse imediato (antecipação mediante taxa)', () => {
       repasse: baseRepasse({ id: 'repasse-imediato-1', status: 'processando' }),
     });
 
+    fetchSaldoMedicoMock.mockResolvedValue(baseSaldo({ saldo_a_liberar: 100.1, taxa_repasse_imediato_percentual: 5 }));
     await renderEarnings();
 
     fireEvent.click(await screen.findByText('Solicitar repasse imediato'));
 
     expect(await screen.findByText('Confirmar solicitação')).toBeInTheDocument();
     expect(screen.getByText('Você recebe')).toBeInTheDocument();
+    expect(screen.getByText('Taxa (5%)')).toBeInTheDocument();
+    // 10010 centavos * 5% = 500,5 -> 501 ; líquido 9509
+    expect(screen.getByText('- R$ 5,01')).toBeInTheDocument();
+    expect(screen.getByText('R$ 95,09')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Confirmar solicitação'));
+
+    await waitFor(() => expect(solicitarRepasseImediatoMock).toHaveBeenCalled());
+    expect(await screen.findByText('Repasse imediato solicitado')).toBeInTheDocument();
+  });
+
+  it('sem taxa do backend: não estima líquido nem percentual e mantém o fluxo de solicitação', async () => {
+    fetchSaldoMedicoMock.mockResolvedValue(baseSaldo({ taxa_repasse_imediato_percentual: null }));
+    solicitarRepasseImediatoMock.mockResolvedValue({
+      taxa: 5,
+      valor_liquido: 95,
+      repasse: baseRepasse({ id: 'repasse-imediato-2', status: 'processando' }),
+    });
+
+    await renderEarnings();
+
+    fireEvent.click(await screen.findByText('Solicitar repasse imediato'));
+
+    expect(await screen.findByText('Confirmar solicitação')).toBeInTheDocument();
+    expect(screen.getByText('Taxa definida pela plataforma')).toBeInTheDocument();
+    expect(screen.queryByText('Você recebe')).not.toBeInTheDocument();
+    expect(screen.queryByText(/%/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Confirmar solicitação'));
 

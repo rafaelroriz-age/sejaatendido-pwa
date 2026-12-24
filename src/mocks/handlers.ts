@@ -388,6 +388,9 @@ export const handlers = [
 
   http.get(`${BASE}/medicos`, () => HttpResponse.json({ medicos: MOCK_MEDICOS, total: MOCK_MEDICOS.length, page: 1 })),
 
+  // Perfil do próprio médico: precisa vir antes de /medicos/:id, que também casaria "me".
+  http.get(`${BASE}/medicos/me`, () => HttpResponse.json({ medico: { ...MOCK_MEDICOS[0], bio: 'Médico de demonstração.', valorConsulta: DEFAULT_CONSULTA_VALOR_CENTAVOS } })),
+
   http.get(`${BASE}/medicos/:id`, ({ params }) => {
     const found = MOCK_MEDICOS.find(m => m.id === params.id);
     return found
@@ -395,15 +398,16 @@ export const handlers = [
       : HttpResponse.json({ erro: 'Médico não encontrado' }, { status: 404 });
   }),
 
-  // Doctor own profile
-  http.get(`${BASE}/medicos/me`, () => HttpResponse.json({ medico: { ...MOCK_MEDICOS[0], bio: 'Médico de demonstração.', valorConsulta: DEFAULT_CONSULTA_VALOR_CENTAVOS, especialidade: 'Clínico Geral' } })),
   http.put(`${BASE}/medicos/me`, async ({ request }) => {
     const body = await request.json() as Record<string, unknown>;
     return HttpResponse.json({ medico: { ...MOCK_MEDICOS[0], ...body } });
   }),
   // Contrato dedicado (2026-08-04) para o valor da consulta cobrado do paciente.
   http.put(`${BASE}/medicos/me/perfil`, async ({ request }) => {
-    const body = await request.json() as { valorConsultaCentavos?: number };
+    const body = await request.json() as { valorConsultaCentavos?: number; especialidades?: string[] };
+    if (body.especialidades) {
+      MOCK_MEDICOS[0] = { ...MOCK_MEDICOS[0], especialidades: body.especialidades };
+    }
     if (typeof body.valorConsultaCentavos === 'number') {
       MOCK_MEDICOS[0] = { ...MOCK_MEDICOS[0], valorConsulta: body.valorConsultaCentavos } as typeof MOCK_MEDICOS[0];
     }
@@ -414,14 +418,19 @@ export const handlers = [
   http.get(`${BASE}/medicos/me/crm/status`, () => {
     const current = MOCK_CURRENT_USER as any;
     const validado = Boolean(current?.crmCartaoValidado);
+    // Formato real do backend (SA121): só os campos da carteirinha, sem status de aprovação.
     return HttpResponse.json({
+      crm: current?.crm ?? 'CRM/SP 12345',
       crmCartaoValidado: validado,
-      status: validado ? 'APROVADO' : 'PENDENTE',
       crmNumero: current?.crmNumero ?? '12345',
       crmUf: current?.crmUf ?? 'SP',
     });
   }),
-  http.post(`${BASE}/medicos/me/crm/validar-cartao`, () => {
+  http.post(`${BASE}/medicos/me/crm/validar-cartao`, async ({ request }) => {
+    const body = (await request.json().catch(() => ({}))) as { qr_payload?: string };
+    if (!body.qr_payload) {
+      return HttpResponse.json({ erro: 'Dados inválidos', detalhes: [{ campo: 'qr_payload' }] }, { status: 400 });
+    }
     const current = MOCK_CURRENT_USER as any;
     if (current && current.tipo === 'MEDICO') {
       current.crmCartaoValidado = true;
@@ -501,17 +510,15 @@ export const handlers = [
     const taxaCentavos = Math.round((valorSolicitadoCentavos * MOCK_SALDO.taxaRepasseImediatoPercentual) / 100);
     const valorLiquidoCentavos = valorSolicitadoCentavos - taxaCentavos;
     MOCK_SALDO.saldoALiberarCentavos = Math.max(0, MOCK_SALDO.saldoALiberarCentavos - valorSolicitadoCentavos);
+    // Formato real do backend (SA121): 201 { antecipacao: {...} }.
     return HttpResponse.json({
-      taxaCentavos,
-      valorLiquidoCentavos,
-      repasse: {
-        id: `repasse-imediato-${Date.now()}`,
-        valorRepasse: valorLiquidoCentavos,
-        status: 'PROCESSANDO',
-        dataRepasse: null,
-        criadoEm: new Date().toISOString(),
+      antecipacao: {
+        id: `antecipacao-${Date.now()}`,
+        valorSolicitadoCentavos,
+        taxaCentavos,
+        valorLiquidoCentavos,
       },
-    });
+    }, { status: 201 });
   }),
   http.get(`${BASE}/medicos/me/dados-bancarios`, () => HttpResponse.json(MOCK_DADOS_BANCARIOS_MEDICO)),
   http.put(`${BASE}/medicos/me/dados-bancarios`, async ({ request }) => {
@@ -716,7 +723,17 @@ export const handlers = [
 
   // ── ADMIN ─────────────────────────────────────────────────────────────────
 
-  http.get(`${BASE}/admin/medicos/pendentes`, () => HttpResponse.json(MOCK_MEDICOS_PENDENTES)),
+  // Formato real do backend (SA121): nome/email planos, sem `usuario`.
+  http.get(`${BASE}/admin/medicos/pendentes`, () =>
+    HttpResponse.json(MOCK_MEDICOS_PENDENTES.map(m => ({
+      id: m.id,
+      nome: m.usuario.nome,
+      email: m.usuario.email,
+      crm: m.crm,
+      diplomaUrl: null,
+      createdAt: new Date().toISOString(),
+    }))),
+  ),
 
   http.post(`${BASE}/admin/medicos/:id/aprovar`, ({ params }) => {
     const idx = MOCK_MEDICOS_PENDENTES.findIndex(m => m.id === params.id);
@@ -731,16 +748,11 @@ export const handlers = [
   }),
 
   http.get(`${BASE}/admin/dashboard`, () =>
+    // Formato real do backend (SA121): aninhado por grupo.
     HttpResponse.json({
-      totalUsuarios: 42,
-      totalMedicos: 8,
-      medicosAprovados: 6,
-      medicosPendentes: 2,
-      totalPacientes: 34,
-      totalConsultas: 120,
-      consultasPendentes: 15,
-      consultasConcluidas: 95,
-      receitaTotal: 1800000,
+      usuarios: { total: 42, medicos: 8, medicosAprovados: 6, medicosPendentes: 2, pacientes: 34 },
+      consultas: { total: 120, pendentes: 15, concluidas: 95 },
+      financeiro: { receitaTotalCentavos: 1800000, receitaTotalReais: '18000.00' },
     }),
   ),
 
@@ -862,16 +874,23 @@ export const handlers = [
     HttpResponse.json([]),
   ),
 
+  // Formato real do backend (SA121): { mensagens: [...] } do mais novo para o mais antigo.
   http.get(`${BASE}/api/chats/:chatId/mensagens`, () =>
-    HttpResponse.json([]),
+    HttpResponse.json({ mensagens: [] }),
   ),
 
-  http.post(`${BASE}/api/chats/:chatId/mensagens`, async ({ request }) => {
-    const body = await request.json() as { texto?: string };
+  http.post(`${BASE}/api/chats/:chatId/mensagens`, async ({ request, params }) => {
+    const body = await request.json() as { destinatarioId?: string; mensagem?: string };
+    if (!body.destinatarioId || !body.mensagem) {
+      return HttpResponse.json({ erro: 'Dados inválidos', detalhes: [{ campo: 'destinatarioId' }] }, { status: 400 });
+    }
     return HttpResponse.json({
       id: `msg-${Date.now()}`,
-      texto: body.texto ?? '',
-      remetente: { id: 'paciente-001', nome: 'João Silva (Mock)' },
+      consultaId: String(params.chatId),
+      remetenteId: (MOCK_CURRENT_USER as { id?: string } | null)?.id ?? 'paciente-001',
+      destinatarioId: body.destinatarioId,
+      mensagem: body.mensagem,
+      lidaEm: null,
       criadoEm: new Date().toISOString(),
     }, { status: 201 });
   }),
@@ -886,7 +905,12 @@ export const handlers = [
   http.get(`${BASE}/usuarios/me`, async ({ request }) => {
     const auth = request.headers.get('Authorization') ?? '';
     // Retorna perfil baseado no token mock; em dev todos usam o mesmo token
-    return HttpResponse.json({ ...MOCK_CURRENT_USER });
+    const current = MOCK_CURRENT_USER as { tipo?: string; crmCartaoValidado?: boolean };
+    // Como no backend: o status de aprovação do médico vem em `medico.status` (SA121, R1).
+    const medico = current.tipo === 'MEDICO'
+      ? { medico: { status: current.crmCartaoValidado ? 'APROVADO' : 'PENDENTE', motivoRejeicao: null } }
+      : {};
+    return HttpResponse.json({ ...MOCK_CURRENT_USER, ...medico });
   }),
 
   http.put(`${BASE}/usuarios/me`, async ({ request }) => {

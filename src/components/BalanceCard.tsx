@@ -1,12 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type KeyboardEvent } from 'react';
 import Colors, { Font, Space, Radius } from '../theme/colors';
 import Skeleton from './Skeleton';
 import { fetchSaldoMedico, SaldoMedico } from '../services/api';
+import { formatBRL } from '../utils/format';
 
 const DAYS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sab', 'Dom'];
 
 function formatCurrency(value: number): string {
-  return `R$ ${value.toFixed(2).replace('.', ',')}`;
+  return formatBRL(value);
 }
 
 function getNextMondayLabel(isoDate?: string): string {
@@ -14,7 +15,7 @@ function getNextMondayLabel(isoDate?: string): string {
     const d = new Date(isoDate);
     const day = d.getDate();
     const month = d.toLocaleString('pt-BR', { month: 'short' }).replace('.', '');
-    return `Proximo: seg, ${day} ${month}`;
+    return `Próximo: seg, ${day} ${month}`;
   }
   const now = new Date();
   const dayOfWeek = now.getDay();
@@ -23,7 +24,7 @@ function getNextMondayLabel(isoDate?: string): string {
   next.setDate(now.getDate() + daysUntilMon);
   const day = next.getDate();
   const month = next.toLocaleString('pt-BR', { month: 'short' }).replace('.', '');
-  return `Proximo: seg, ${day} ${month}`;
+  return `Próximo: seg, ${day} ${month}`;
 }
 
 interface Props { onClick?: () => void; onLoaded?: (saldo: SaldoMedico) => void; }
@@ -62,7 +63,16 @@ export default function BalanceCard({ onClick, onLoaded }: Props) {
   const maxGanho = Math.max(...(saldo?.ganhos_semana ?? [0]), 1);
 
   return (
-    <div onClick={onClick} style={{ cursor: onClick ? 'pointer' : 'default' }}>
+    <div
+      onClick={onClick}
+      role={onClick ? 'button' : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={onClick ? (e: KeyboardEvent<HTMLDivElement>) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); }
+      } : undefined}
+      style={{ cursor: onClick ? 'pointer' : 'default' }}
+    >
       <div style={{
         background: `linear-gradient(135deg, ${Colors.gradientStart}, ${Colors.gradientEnd})`,
         borderRadius: Radius.xl, padding: Space.xl, marginBottom: Space.md,
@@ -130,7 +140,7 @@ export default function BalanceCard({ onClick, onLoaded }: Props) {
                   backgroundColor: isToday ? Colors.primary : Colors.border, marginBottom: Space.xs,
                 }} />
                 <span style={{
-                  fontSize: 10, color: isToday ? Colors.primary : Colors.textMuted,
+                  fontSize: 12, color: isToday ? Colors.primary : Colors.textMuted,
                   fontWeight: isToday ? 700 : 600,
                 }}>{day}</span>
               </div>

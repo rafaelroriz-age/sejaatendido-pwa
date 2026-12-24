@@ -4,3 +4,12 @@ dist
 .gitignore
 *.md
 .qodo
+
+# Segredos: nunca enviar ao contexto de build (variáveis vêm por build args)
+.env
+.env.*
+
+# Lixo de ferramentas e artefatos locais
+.claude
+backlog-auto
+*.vsix

@@ -15,6 +15,7 @@ export type IconName =
   | 'calendar'
   | 'alert-triangle'
   | 'landmark'
+  | 'chevron-right'
   | 'mail'
   | 'key'
   | 'lock'
@@ -116,6 +117,7 @@ const paths: Record<IconName, React.ReactNode> = {
       <path d="M12 17h.01" />
     </>
   ),
+  'chevron-right': <path d="M9 6l6 6-6 6" />,
   landmark: (
     <>
       <path d="M3 21h18" />

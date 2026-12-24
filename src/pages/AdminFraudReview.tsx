@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { formatPaymentMethodLabel } from '../utils/labels';
+import { formatConsultaDateTime } from '../utils/datetime';
 import {
   fetchCasosRisco,
   decidirCasoRisco,
   CasoRisco,
 } from '../services/api';
 import { handleApiError } from '../utils/errorHandler';
+import { clearAuthSession } from '../storage/localStorage';
+import { confirmDialog, promptDialog } from '../utils/dialog';
+import { formatBRL } from '../utils/format';
 import Colors, { Font, Space, Radius } from '../theme/colors';
 import Card from '../components/Card';
 import EmptyState from '../components/EmptyState';
@@ -25,14 +30,11 @@ const TABS: { key: FiltroTab; label: string }[] = [
 
 function formatCurrency(value?: number): string {
   if (typeof value !== 'number' || Number.isNaN(value)) return '—';
-  return `R$ ${value.toFixed(2).replace('.', ',')}`;
+  return formatBRL(value);
 }
 
-function formatDate(iso?: string): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+function formatDateTime(iso?: string): string {
+  return formatConsultaDateTime(iso) || '—';
 }
 
 export default function AdminFraudReview() {
@@ -43,51 +45,81 @@ export default function AdminFraudReview() {
   const [errorText, setErrorText] = useState('');
   const [actionId, setActionId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
+  const [feedbackTone, setFeedbackTone] = useState<'success' | 'error' | 'info'>('info');
 
   const load = useCallback(async (t: FiltroTab) => {
     setLoading(true);
     setErrorText('');
+    setFeedback('');
+    setFeedbackTone('info');
     try {
       const data = await fetchCasosRisco(t);
       setCasos(data);
     } catch (error) {
+      const httpStatus = (error as { response?: { status?: number } })?.response?.status;
+      if (httpStatus === 401 || httpStatus === 403) {
+        await clearAuthSession();
+        navigate('/login', { replace: true });
+        return;
+      }
       setErrorText(handleApiError(error));
       setCasos([]);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [navigate]);
 
   useEffect(() => { load(tab); }, [tab, load]);
 
   async function handleAprovar(caso: CasoRisco) {
+    const confirmed = await confirmDialog(`Aprovar o caso de ${caso.paciente?.nome ?? 'paciente'}?`, 'Aprovar caso');
+    if (!confirmed) return;
     setActionId(caso.id);
     setFeedback('');
+    setFeedbackTone('info');
     try {
       await decidirCasoRisco(caso.id, 'APROVAR');
       setCasos((prev) => prev.filter((c) => c.id !== caso.id));
       setFeedback(`Caso de ${caso.paciente?.nome ?? 'paciente'} aprovado.`);
+      setFeedbackTone('success');
     } catch (error) {
+      const httpStatus = (error as { response?: { status?: number } })?.response?.status;
+      if (httpStatus === 401 || httpStatus === 403) {
+        await clearAuthSession();
+        navigate('/login', { replace: true });
+        return;
+      }
       setFeedback(handleApiError(error));
+      setFeedbackTone('error');
     } finally {
       setActionId(null);
     }
   }
 
   async function handleBloquear(caso: CasoRisco) {
-    const motivo = window.prompt('Informe o motivo do bloqueio (obrigatório):');
+    const motivo = await promptDialog('Informe o motivo do bloqueio (obrigatório):', 'Bloquear caso');
     if (!motivo || !motivo.trim()) {
       setFeedback('Informe o motivo do bloqueio para continuar.');
+      setFeedbackTone('error');
       return;
     }
     setActionId(caso.id);
     setFeedback('');
+    setFeedbackTone('info');
     try {
       await decidirCasoRisco(caso.id, 'BLOQUEAR', motivo.trim());
       setCasos((prev) => prev.filter((c) => c.id !== caso.id));
       setFeedback(`Caso de ${caso.paciente?.nome ?? 'paciente'} bloqueado.`);
+      setFeedbackTone('success');
     } catch (error) {
+      const httpStatus = (error as { response?: { status?: number } })?.response?.status;
+      if (httpStatus === 401 || httpStatus === 403) {
+        await clearAuthSession();
+        navigate('/login', { replace: true });
+        return;
+      }
       setFeedback(handleApiError(error));
+      setFeedbackTone('error');
     } finally {
       setActionId(null);
     }
@@ -100,20 +132,19 @@ export default function AdminFraudReview() {
           background: `linear-gradient(135deg, ${Colors.admin}, #9C7CFF)`,
           padding: '28px 16px 16px',
           borderRadius: '0 0 20px 20px',
-          display: 'flex',
-          justifyContent: 'space-between',
+          display: 'grid',
+          gridTemplateColumns: '1fr auto 1fr',
           alignItems: 'center',
         }}
       >
         <button
           onClick={() => navigate('/admin')}
           aria-label="Voltar ao painel admin"
-          style={{ color: '#fff', fontSize: Font.sm, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}
+          style={{ justifySelf: 'start', color: '#fff', fontSize: Font.sm, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}
         >
           ← Voltar
         </button>
         <span style={{ color: '#fff', fontSize: Font.lg - 2, fontWeight: 800, letterSpacing: -0.3 }}>Revisão de risco</span>
-        <div style={{ width: 60 }} />
       </div>
 
       <div style={{ padding: '20px 16px' }}>
@@ -148,7 +179,12 @@ export default function AdminFraudReview() {
 
         <div aria-live="polite" style={{ marginBottom: feedback ? Space.md : 0 }}>
           {feedback && (
-            <div style={{ backgroundColor: Colors.infoLight, borderRadius: Radius.md, padding: '10px 14px', fontSize: Font.xs + 1, color: Colors.info, fontWeight: 600 }}>
+            <div role={feedbackTone === 'error' ? 'alert' : 'status'} style={{
+              backgroundColor: feedbackTone === 'success' ? Colors.successLight : feedbackTone === 'error' ? Colors.errorLight : Colors.infoLight,
+              borderRadius: Radius.md, padding: '10px 14px', fontSize: Font.xs + 1,
+              color: feedbackTone === 'success' ? Colors.successText : feedbackTone === 'error' ? Colors.errorText : Colors.info,
+              fontWeight: 600,
+            }}>
               {feedback}
             </div>
           )}
@@ -174,14 +210,14 @@ export default function AdminFraudReview() {
                 <div style={{ flex: 1 }}>
                   <div style={{ fontSize: Font.md, fontWeight: 700, color: Colors.textPrimary }}>{caso.paciente?.nome ?? 'Paciente'}</div>
                   {caso.paciente?.email && <div style={{ fontSize: Font.xs, color: Colors.textSecondary, marginTop: 2 }}>{caso.paciente.email}</div>}
-                  <div style={{ fontSize: Font.xs, color: Colors.textMuted, marginTop: 4 }}>{formatDate(caso.criadoEm)}</div>
+                  <div style={{ fontSize: Font.xs, color: Colors.textMuted, marginTop: 4 }}>{formatDateTime(caso.criadoEm)}</div>
                 </div>
                 <RiskBadge faixa={caso.riscoAvaliacao?.faixa} score={caso.riscoAvaliacao?.score} />
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: Space.sm }}>
                 <span style={{ fontSize: Font.sm, color: Colors.textSecondary }}>
-                  {caso.pagamento?.metodo ? `Pagamento (${caso.pagamento.metodo})` : 'Pagamento'}
+                  {caso.pagamento?.metodo ? `Pagamento (${formatPaymentMethodLabel(caso.pagamento.metodo)})` : 'Pagamento'}
                 </span>
                 <span style={{ fontSize: Font.md, fontWeight: 800, color: Colors.textPrimary }}>{formatCurrency(caso.pagamento?.valor)}</span>
               </div>

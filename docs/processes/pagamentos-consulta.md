@@ -139,3 +139,8 @@ Status: review.
 - Fora de escopo: implementar pagamento em dinheiro de fato (requer endpoint novo no backend,
   fora deste repositorio) e uma tela dedicada separada de "Payment" para selecao de metodo —
   o redesenho manteve a mesma pagina, apenas com uma etapa visual de selecao mais rica.
+
+## Repasse na tela do medico (2026-12-24)
+
+- O backend envia `PENDENTE`, `PROCESSADO` ou `FALHOU`; `mapStatusRepasse` (`src/services/api.ts`) traduz para os rotulos da tela.
+- O detalhe mostra o valor da consulta e o total descontado (`valorBruto` e `taxaApp`: taxa da plataforma + custo do ASAAS).

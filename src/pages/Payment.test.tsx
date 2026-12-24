@@ -8,6 +8,7 @@ const syncPagamentoMock = vi.fn();
 const pagarComCartaoTokenMock = vi.fn();
 const fetchCartoesSalvosMock = vi.fn();
 const removerCartaoSalvoMock = vi.fn();
+const fetchMinhasConsultasMock = vi.fn();
 const navigateMock = vi.fn();
 const getUserMock = vi.fn();
 const tokenizeCreditCardMock = vi.fn();
@@ -18,6 +19,7 @@ vi.mock('../services/api', () => ({
   pagarComCartaoToken: (...args: unknown[]) => pagarComCartaoTokenMock(...args),
   fetchCartoesSalvos: (...args: unknown[]) => fetchCartoesSalvosMock(...args),
   removerCartaoSalvo: (...args: unknown[]) => removerCartaoSalvoMock(...args),
+  fetchMinhasConsultas: (...args: unknown[]) => fetchMinhasConsultasMock(...args),
 }));
 
 vi.mock('../services/asaas', () => ({
@@ -354,9 +356,9 @@ describe('Payment — seletor de forma de pagamento (redesenho)', () => {
     expect(await screen.findByRole('button', { name: 'PIX' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cartão' })).toBeInTheDocument();
     expect(screen.getByText('Dinheiro')).toBeInTheDocument();
-    expect(screen.getByText('Em breve')).toBeInTheDocument();
-    // "Dinheiro" não é um botão clicável (ainda sem suporte no backend).
-    expect(screen.queryByRole('button', { name: 'Dinheiro' })).not.toBeInTheDocument();
+    expect(screen.getByText('Indisponível')).toBeInTheDocument();
+    // "Dinheiro" é um botão desabilitado (ainda sem suporte no backend).
+    expect(screen.getByRole('button', { name: /dinheiro/i })).toBeDisabled();
   });
 });
 
@@ -464,5 +466,97 @@ describe('Payment — CPF obrigatório verificado proativamente antes de pagar',
     const btn = await screen.findByRole('button', { name: /gerar código pix/i });
     expect(btn).not.toBeDisabled();
     expect(screen.queryByText(/complete seu cadastro com cpf/i)).not.toBeInTheDocument();
+  });
+});
+
+describe('Payment — valor buscado quando falta location.state.valor (Tentar Novamente / reload)', () => {
+  beforeEach(() => {
+    criarPagamentoMock.mockReset();
+    syncPagamentoMock.mockReset().mockRejectedValue(semPagamentoExistenteError());
+    fetchCartoesSalvosMock.mockReset().mockResolvedValue([]);
+    fetchMinhasConsultasMock.mockReset();
+    navigateMock.mockReset();
+    getUserMock.mockReset().mockResolvedValue(null);
+    window.sessionStorage.clear();
+    vi.useRealTimers();
+  });
+
+  function renderPaymentPorQuery(consultaId = 'consulta-9') {
+    return render(
+      <MemoryRouter initialEntries={[`/payment?consultaId=${consultaId}`]}>
+        <Payment />
+      </MemoryRouter>,
+    );
+  }
+
+  async function opcoesDeParcela() {
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Cartão' })); });
+    const select = await screen.findByLabelText('Parcelas');
+    return Array.from(select.querySelectorAll('option')).map(o => o.textContent);
+  }
+
+  it('busca o valor da consulta, mostra carregamento e usa o valor no card e nas parcelas', async () => {
+    let resolver: (v: unknown) => void = () => {};
+    fetchMinhasConsultasMock.mockReturnValue(new Promise(r => { resolver = r; }));
+
+    renderPaymentPorQuery();
+
+    // Carregando: o card mostra o estado, sem bloquear o botão de pagar.
+    expect(await screen.findByText('Carregando valor…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /gerar código pix/i })).not.toBeDisabled();
+
+    await act(async () => {
+      resolver([
+        { id: 'outra', valor: 9900, status: 'CONCLUIDA', medicoId: 'm', pacienteId: 'p' },
+        { id: 'consulta-9', valor: 15000, status: 'CONCLUIDA', medicoId: 'm', pacienteId: 'p' },
+      ]);
+    });
+
+    expect(await screen.findByText('R$ 150,00')).toBeInTheDocument();
+    expect(screen.queryByText('Carregando valor…')).not.toBeInTheDocument();
+    expect(fetchMinhasConsultasMock).toHaveBeenCalledTimes(1);
+
+    const labels = await opcoesDeParcela();
+    expect(labels).toContain('À vista — R$ 150,00');
+    expect(labels).toContain('3x de R$ 50,00');
+  });
+
+  it('em falha da busca mantém o comportamento atual: sem card "Valor", parcelas "Nx" e sem erro novo', async () => {
+    fetchMinhasConsultasMock.mockRejectedValue({ response: { status: 500 } });
+
+    renderPaymentPorQuery();
+
+    await waitFor(() => expect(fetchMinhasConsultasMock).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText('Carregando valor…')).not.toBeInTheDocument());
+    expect(screen.queryByText('Valor')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /gerar código pix/i })).not.toBeDisabled();
+
+    const labels = await opcoesDeParcela();
+    expect(labels).toContain('À vista');
+    expect(labels).toContain('3x');
+  });
+
+  it('com valor ausente (ou não inteiro) mantém o comportamento atual', async () => {
+    fetchMinhasConsultasMock.mockResolvedValue([
+      { id: 'consulta-9', status: 'CONCLUIDA', medicoId: 'm', pacienteId: 'p' },
+      { id: 'consulta-8', valor: 150.5, status: 'CONCLUIDA', medicoId: 'm', pacienteId: 'p' },
+    ]);
+
+    renderPaymentPorQuery();
+
+    await waitFor(() => expect(fetchMinhasConsultasMock).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText('Carregando valor…')).not.toBeInTheDocument());
+    expect(screen.queryByText('Valor')).not.toBeInTheDocument();
+
+    const labels = await opcoesDeParcela();
+    expect(labels).toContain('À vista');
+    expect(labels).toContain('12x');
+  });
+
+  it('não busca nada quando o valor já veio em location.state', async () => {
+    renderPayment('consulta-1', 15000);
+    expect(await screen.findByText('R$ 150,00')).toBeInTheDocument();
+    expect(fetchMinhasConsultasMock).not.toHaveBeenCalled();
   });
 });
