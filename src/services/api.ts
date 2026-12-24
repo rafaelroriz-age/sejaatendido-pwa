@@ -616,6 +616,8 @@ export interface Consulta {
   pagamentoStatus?: string;
   /** ADR-0009: cancelada por ausência do médico e ainda pode ser remarcada (uma vez). */
   reagendamentoDisponivel?: boolean;
+  /** RN-055: o backend espera a resposta deste usuário a "A consulta aconteceu?". */
+  confirmacaoPendente?: boolean;
 }
 
 export interface CreateConsultaRequest {
@@ -650,6 +652,7 @@ function normalizeConsulta(raw: any): Consulta {
     medico: medicoRaw,
     pagamentoStatus: raw?.pagamento?.status ?? raw?.pagamentoStatus ?? raw?.statusPagamento,
     reagendamentoDisponivel: raw?.reagendamentoDisponivel === true,
+    confirmacaoPendente: raw?.confirmacaoPendente === true,
     ...(paciente ? { paciente } : {}),
   } as Consulta;
 }
@@ -734,6 +737,11 @@ export async function informarLinkSala(consultaId: string, meetLink: string): Pr
 /** ADR-0009: marca que o participante entrou na sala (idempotente; só em consulta aceita). */
 export async function registrarPresenca(consultaId: string): Promise<void> {
   await api.post(`/api/consultas/${consultaId}/presenca`);
+}
+
+/** RN-055: resposta à pergunta "A consulta aconteceu?" (uma por pessoa). */
+export async function confirmarConsulta(consultaId: string, aconteceu: boolean): Promise<void> {
+  await api.post(`/api/consultas/${consultaId}/confirmacao`, { aconteceu });
 }
 
 /** ADR-0009: até 3 próximos horários para remarcar depois da ausência do médico. */
@@ -885,6 +893,11 @@ export async function rejeitarMedico(id: string, motivo: string): Promise<void> 
 export async function fetchAdminConsultas(): Promise<Consulta[]> {
   const r = await api.get('/admin/consultas');
   return r.data?.consultas ?? r.data ?? [];
+}
+
+/** Correção manual do admin: a consulta aconteceu (CONCLUIDA, avisa do Pix) ou não (CANCELADA). */
+export async function definirDesfechoConsulta(id: string, status: 'CONCLUIDA' | 'CANCELADA'): Promise<void> {
+  await api.put(`/api/consultas/${id}/status`, { status });
 }
 
 export async function fetchAdminUsuarios(): Promise<AdminUsuario[]> {

@@ -67,6 +67,13 @@ describe('DoctorDashboard (sejaatendido-pwa)', () => {
     await waitFor(() => expect(updateConsultaMock).toHaveBeenCalledWith('c2', 'CONCLUIDA'));
   });
 
+  it('pergunta em aberto: mostra o card e esconde Finalizar', async () => {
+    fetchConsultasMock.mockResolvedValue([{ ...aceita, confirmacaoPendente: true }]);
+    renderDash();
+    expect(await screen.findByTestId('confirmacao-consulta')).toHaveTextContent('A consulta aconteceu?');
+    expect(screen.queryByRole('button', { name: 'Finalizar' })).not.toBeInTheDocument();
+  });
+
   it('mostra estado vazio explícito sem consultas', async () => {
     fetchConsultasMock.mockResolvedValue([]);
     renderDash();

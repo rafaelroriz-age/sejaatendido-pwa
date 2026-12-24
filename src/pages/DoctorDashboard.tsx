@@ -12,6 +12,7 @@ import { isConsultaAceita, isConsultaConcluida, isConsultaPendente, podeFinaliza
 import { getConsultaEstado, podeMostrarEntrada } from '../utils/consultaState';
 import { EntrarNaConsultaLink, EstadoConsulta, LinkDaSalaMedico } from '../components/ConsultaConexao';
 import PrecisoDeAjuda from '../components/PrecisoDeAjuda';
+import ConfirmacaoConsultaCard from '../components/ConfirmacaoConsultaCard';
 import Colors, { Font, Space, Radius, Gradients } from '../theme/colors';
 import Avatar from '../components/Avatar';
 import Badge from '../components/Badge';
@@ -303,6 +304,9 @@ export default function DoctorDashboard() {
               <span style={{ fontSize: Font.xs + 1, color: Colors.textSecondary }}>{formatDate(c.dataHora ?? c.data)}</span>
             </div>
             {estado.chave !== 'DESCONHECIDO' && <EstadoConsulta estado={estado} papel="medico" />}
+            {c.confirmacaoPendente && (
+              <ConfirmacaoConsultaCard consultaId={c.id} papel="medico" onRespondida={() => void loadConsultas()} />
+            )}
             {/* FE-02: CTA único somente com link https válido em ACEITA/EM_ANDAMENTO. */}
             {mostrarEntrada && <EntrarNaConsultaLink meetLink={c.meetLink} cor={Colors.doctor} corTexto="#fff" consultaId={c.id} papel="medico" />}
             {/* 2026-12-17: o médico cria a sala (Meet, Zoom, Teams) e informa o link aqui. */}
@@ -336,7 +340,7 @@ export default function DoctorDashboard() {
                       </>
                     )}
                     {/* Backend só aceita CONCLUIDA para ACEITA depois do horário de início. */}
-                    {isActive && podeFinalizarConsulta(c) && (
+                    {isActive && podeFinalizarConsulta(c) && !c.confirmacaoPendente && (
                       <button
                         onClick={() => handleUpdateConsulta(c.id, 'CONCLUIDA')}
                         style={{ flex: 1, backgroundColor: Colors.successLight, borderRadius: Radius.md, padding: 12, border: 'none', color: Colors.success, fontSize: 14, fontWeight: 700, cursor: 'pointer' }}

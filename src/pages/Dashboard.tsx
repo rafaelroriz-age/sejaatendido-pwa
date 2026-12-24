@@ -20,6 +20,7 @@ import { SkeletonCard } from '../components/Skeleton';
 import EmptyState from '../components/EmptyState';
 import ConsultaHojeCard from '../components/ConsultaHojeCard';
 import ReagendamentoCard from '../components/ReagendamentoCard';
+import ConfirmacaoConsultaCard from '../components/ConfirmacaoConsultaCard';
 import { selecionarConsultaHoje } from '../utils/countdown';
 import { isFeatureEnabled } from '../config/featureFlags';
 
@@ -329,7 +330,10 @@ export default function Dashboard() {
             <div style={{ display: 'flex', alignItems: 'center', marginTop: Space.md, paddingTop: Space.md, borderTop: `1px solid ${Colors.borderLight}` }}>
               <span style={{ fontSize: Font.sm, color: Colors.primary, fontWeight: 600 }}>{formatDate(c.dataHora ?? c.data)}</span>
             </div>
-            {isAwaitingConclusion(c) && (
+            {c.confirmacaoPendente && (
+              <ConfirmacaoConsultaCard consultaId={c.id} papel="paciente" onRespondida={() => loadData()} />
+            )}
+            {isAwaitingConclusion(c) && !c.confirmacaoPendente && (
               <div style={{ backgroundColor: Colors.warningLight, borderRadius: Radius.md, padding: '10px 12px', marginTop: Space.md, fontSize: Font.xs, color: Colors.warning, fontWeight: 600 }}>
                 Aguardando a confirmação de que a consulta foi concluída. O pagamento é liberado automaticamente em alguns minutos.
               </div>
