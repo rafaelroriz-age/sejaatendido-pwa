@@ -104,6 +104,14 @@ describe('RepasseDetail (sejaatendido-pwa)', () => {
     expect(screen.queryByText('R$ 0,00')).toBeNull();
   });
 
+  it('mostra o valor da consulta e o que foi descontado; sem comprovante não há botão', async () => {
+    m.byId.mockResolvedValue({ id: 'r1', periodo: 'P', valor: 87.02, valor_consulta: 100, descontos: 12.98, status: 'concluido' });
+    renderDetail();
+    expect(await screen.findByText('Valor da consulta')).toBeInTheDocument();
+    expect(screen.getByText(/^-\s*R\$\s*12,98$/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Ver comprovante' })).toBeNull();
+  });
+
   it('comprovante abre com noopener,noreferrer', async () => {
     m.byId.mockResolvedValue({ id: 'r1', periodo: 'P', valor: 5, status: 'concluido', comprovante_url: 'https://x.example/c.pdf' });
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
