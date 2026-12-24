@@ -6,12 +6,13 @@ import { getUser, User } from '../storage/localStorage';
 import { performLogout } from '../utils/logout';
 import { Consulta, fetchConsultasMedico, fetchCrmStatus, fetchDadosBancarios, fetchMedicoPerfil, fetchMinhaDisponibilidade, fetchPerfil, updateConsultaMedico } from '../services/api';
 import { showErrorAlert } from '../utils/errorHandler';
-import { confirmDialog } from '../utils/dialog';
+import { alertDialog, confirmDialog } from '../utils/dialog';
 import { formatConsultaDate, formatConsultaTime, toSaoPauloYmd, todayIsoInSaoPaulo } from '../utils/datetime';
 import { isConsultaAceita, isConsultaConcluida, isConsultaPendente, podeFinalizarConsulta } from '../constants/consultaStatus';
 import { getConsultaEstado, podeMostrarEntrada } from '../utils/consultaState';
 import { EntrarNaConsultaLink, EstadoConsulta, LinkDaSalaMedico } from '../components/ConsultaConexao';
 import PrecisoDeAjuda from '../components/PrecisoDeAjuda';
+import ConfirmacaoConsultaCard from '../components/ConfirmacaoConsultaCard';
 import Colors, { Font, Space, Radius, Gradients } from '../theme/colors';
 import Avatar from '../components/Avatar';
 import Badge from '../components/Badge';
@@ -37,6 +38,8 @@ export default function DoctorDashboard() {
   // avisos por WhatsApp; sem chave Pix o repasse da consulta não é pago.
   const [faltaCelular, setFaltaCelular] = useState(false);
   const [faltaPix, setFaltaPix] = useState(false);
+  // Já respondeu "A consulta aconteceu?": falta a outra parte ou o fim do horário; Finalizar daria 409.
+  const [respondidas, setRespondidas] = useState<string[]>([]);
   const statusAprovacao = statusPerfil ?? statusCrm;
 
   async function loadConsultas() {
@@ -126,6 +129,13 @@ export default function DoctorDashboard() {
       // (2026-12-17): ele informa no campo "Link da videochamada" do card.
       void loadConsultas();
     } catch (error) {
+      const codigo = (error as { response?: { data?: { codigo?: string } } })?.response?.data?.codigo;
+      if (codigo === 'CONFIRMACAO_PENDENTE') {
+        // Lista antiga (a pergunta acabou de ser feita) ou resposta dada antes de recarregar a tela.
+        await loadConsultas();
+        void alertDialog('Se o card perguntar "A consulta aconteceu?", responda por lá. Se você já respondeu, não precisa fazer mais nada: a consulta é concluída automaticamente.', 'Aguardando confirmação');
+        return;
+      }
       showErrorAlert(error, 'Erro ao atualizar consulta');
       // Aceite recusado por falta de WhatsApp: leva direto ao campo que resolve.
       const resposta = (error as { response?: { status?: number; data?: { erro?: string } } })?.response;
@@ -303,6 +313,14 @@ export default function DoctorDashboard() {
               <span style={{ fontSize: Font.xs + 1, color: Colors.textSecondary }}>{formatDate(c.dataHora ?? c.data)}</span>
             </div>
             {estado.chave !== 'DESCONHECIDO' && <EstadoConsulta estado={estado} papel="medico" />}
+            {c.confirmacaoPendente && (
+              <ConfirmacaoConsultaCard consultaId={c.id} papel="medico" onRespondida={() => { setRespondidas(ids => [...ids, c.id]); void loadConsultas(); }} />
+            )}
+            {isConsultaAceita(c.status) && !c.confirmacaoPendente && respondidas.includes(c.id) && (
+              <div role="status" style={{ marginTop: Space.md, fontSize: Font.xs, color: Colors.textSecondary }}>
+                Resposta registrada. A consulta é atualizada automaticamente.
+              </div>
+            )}
             {/* FE-02: CTA único somente com link https válido em ACEITA/EM_ANDAMENTO. */}
             {mostrarEntrada && <EntrarNaConsultaLink meetLink={c.meetLink} cor={Colors.doctor} corTexto="#fff" consultaId={c.id} papel="medico" />}
             {/* 2026-12-17: o médico cria a sala (Meet, Zoom, Teams) e informa o link aqui. */}
@@ -336,7 +354,7 @@ export default function DoctorDashboard() {
                       </>
                     )}
                     {/* Backend só aceita CONCLUIDA para ACEITA depois do horário de início. */}
-                    {isActive && podeFinalizarConsulta(c) && (
+                    {isActive && podeFinalizarConsulta(c) && !c.confirmacaoPendente && !respondidas.includes(c.id) && (
                       <button
                         onClick={() => handleUpdateConsulta(c.id, 'CONCLUIDA')}
                         style={{ flex: 1, backgroundColor: Colors.successLight, borderRadius: Radius.md, padding: 12, border: 'none', color: Colors.success, fontSize: 14, fontWeight: 700, cursor: 'pointer' }}

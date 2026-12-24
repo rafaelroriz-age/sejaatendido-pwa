@@ -12,6 +12,7 @@ import {
   definirEspecialidadesMedico,
   definirDisponibilidadeMedico,
   fetchAdminConsultas,
+  definirDesfechoConsulta,
   fetchAdminUsuarios,
   deleteAdminUsuario,
   AdminDashboardStats,
@@ -35,6 +36,7 @@ import {
   isConsultaConcluida,
   isConsultaPendente,
   isConsultaRecusada,
+  podeFinalizarConsulta,
 } from '../constants/consultaStatus';
 import { formatConsultaDate, formatConsultaDateTime } from '../utils/datetime';
 
@@ -195,6 +197,20 @@ export default function AdminDashboard() {
     const t = TAB_ORDER[next];
     setTab(t);
     document.getElementById(tabId(t))?.focus();
+  }
+
+  async function handleDesfecho(id: string, status: 'CONCLUIDA' | 'CANCELADA') {
+    const confirmed = status === 'CONCLUIDA'
+      ? await confirmDialog('Marcar que a consulta aconteceu? O paciente recebe o aviso para pagar por Pix.', 'A consulta aconteceu')
+      : await confirmDialog('Cancelar esta consulta, sem cobrança? Paciente e médico são avisados.', 'A consulta não aconteceu');
+    if (!confirmed) return;
+    setActionId(id);
+    try {
+      await definirDesfechoConsulta(id, status);
+      setConsultas(cs => cs.map(c => (c.id === id ? { ...c, status } : c)));
+    } catch (error) {
+      showErrorAlert(error, 'Erro ao atualizar consulta');
+    } finally { setActionId(null); }
   }
 
   async function handleAprovar(id: string) {
@@ -553,6 +569,11 @@ export default function AdminDashboard() {
                   const anyC = c as any;
                   const pacNome = anyC.paciente?.usuario?.nome || anyC.pacienteNome || 'Paciente';
                   const medNome = anyC.medico?.usuario?.nome || anyC.medicoNome || 'Médico';
+                  // ACEITA com o horário passado espera um desfecho; CANCELADA pode ter sido engano.
+                  const aguardaDesfecho = podeFinalizarConsulta(c);
+                  const canceladaPassada = isConsultaCancelada(c.status) && new Date(c.data ?? '').getTime() <= Date.now();
+                  const ocupado = actionId === c.id;
+                  const botao = { flex: 1, border: 'none', borderRadius: Radius.sm, padding: '8px 12px', fontSize: 12, fontWeight: 700, cursor: ocupado ? 'not-allowed' : 'pointer', opacity: ocupado ? 0.5 : 1 } as const;
                   return (
                     <Card key={c.id} style={{ marginBottom: Space.md }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
@@ -564,6 +585,20 @@ export default function AdminDashboard() {
                         </div>
                         <StatusBadge status={c.status} />
                       </div>
+                      {(aguardaDesfecho || canceladaPassada) && (
+                        <div style={{ display: 'flex', gap: Space.sm, marginTop: Space.md }}>
+                          <button type="button" disabled={ocupado} aria-label={`A consulta de ${pacNome} aconteceu`} onClick={() => handleDesfecho(c.id, 'CONCLUIDA')}
+                            style={{ ...botao, backgroundColor: Colors.successLight, color: Colors.successText }}>
+                            A consulta aconteceu
+                          </button>
+                          {aguardaDesfecho && (
+                            <button type="button" disabled={ocupado} aria-label={`A consulta de ${pacNome} não aconteceu`} onClick={() => handleDesfecho(c.id, 'CANCELADA')}
+                              style={{ ...botao, backgroundColor: Colors.errorLight, color: Colors.errorText }}>
+                              Não aconteceu
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </Card>
                   );
                 })

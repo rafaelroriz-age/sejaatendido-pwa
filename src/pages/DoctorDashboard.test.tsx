@@ -7,10 +7,13 @@ import { Gradients } from '../theme/colors';
 const fetchConsultasMock = vi.fn();
 const updateConsultaMock = vi.fn();
 const confirmDialogMock = vi.fn();
+const alertDialogMock = vi.fn();
+const confirmarConsultaMock = vi.fn();
 
 vi.mock('../services/api', () => ({
   fetchConsultasMedico: (...a: unknown[]) => fetchConsultasMock(...a),
   fetchCrmStatus: vi.fn().mockResolvedValue({ crmCartaoValidado: true, status: 'APROVADO' }),
+  confirmarConsulta: (...a: unknown[]) => confirmarConsultaMock(...a),
   updateConsultaMedico: (...a: unknown[]) => updateConsultaMock(...a),
 }));
 vi.mock('../storage/localStorage', () => ({
@@ -20,7 +23,7 @@ vi.mock('../storage/localStorage', () => ({
 vi.mock('../utils/errorHandler', () => ({ showErrorAlert: vi.fn() }));
 vi.mock('../utils/dialog', () => ({
   confirmDialog: (...a: unknown[]) => confirmDialogMock(...a),
-  alertDialog: vi.fn(),
+  alertDialog: (...a: unknown[]) => alertDialogMock(...a),
 }));
 
 function renderDash() {
@@ -65,6 +68,32 @@ describe('DoctorDashboard (sejaatendido-pwa)', () => {
     confirmDialogMock.mockResolvedValue(true);
     fireEvent.click(screen.getByRole('button', { name: 'Finalizar' }));
     await waitFor(() => expect(updateConsultaMock).toHaveBeenCalledWith('c2', 'CONCLUIDA'));
+  });
+
+  it('pergunta em aberto: mostra o card e esconde Finalizar', async () => {
+    fetchConsultasMock.mockResolvedValue([{ ...aceita, confirmacaoPendente: true }]);
+    renderDash();
+    expect(await screen.findByTestId('confirmacao-consulta')).toHaveTextContent('A consulta aconteceu?');
+    expect(screen.queryByRole('button', { name: 'Finalizar' })).not.toBeInTheDocument();
+  });
+
+  it('depois de responder "Sim", Finalizar não reaparece enquanto a consulta segue ACEITA', async () => {
+    fetchConsultasMock.mockResolvedValueOnce([{ ...aceita, confirmacaoPendente: true }]).mockResolvedValue([aceita]);
+    confirmarConsultaMock.mockResolvedValue(undefined);
+    renderDash();
+    fireEvent.click(await screen.findByRole('button', { name: 'Sim, aconteceu' }));
+    expect(await screen.findByText(/Resposta registrada/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Finalizar' })).not.toBeInTheDocument();
+  });
+
+  it('Finalizar com a pergunta em aberto no backend: recarrega e explica', async () => {
+    fetchConsultasMock.mockResolvedValueOnce([aceita]).mockResolvedValue([{ ...aceita, confirmacaoPendente: true }]);
+    confirmDialogMock.mockResolvedValue(true);
+    updateConsultaMock.mockRejectedValue({ response: { status: 409, data: { codigo: 'CONFIRMACAO_PENDENTE' } } });
+    renderDash();
+    fireEvent.click(await screen.findByRole('button', { name: 'Finalizar' }));
+    expect(await screen.findByTestId('confirmacao-consulta')).toBeInTheDocument();
+    expect(alertDialogMock).toHaveBeenCalled();
   });
 
   it('mostra estado vazio explícito sem consultas', async () => {

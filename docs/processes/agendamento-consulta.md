@@ -10,7 +10,7 @@ related:
   - ../knowledge/dominio-e-papeis.md
   - ../plans/divergencias.md
 tags: [agendamento, consulta, disponibilidade]
-last_updated: 2026-07-30
+last_updated: 2026-12-24
 ---
 
 <!-- ai-summary
@@ -112,3 +112,9 @@ Alem do bug critico acima, o teste manual (Playwright/MCP) do fluxo completo —
 - Texto de marketing em src/pages/LandingPage.tsx fala em "18 slots diarios".
 - Implementacao real usa quantidade dinamica da API e fallback de meia em meia hora.
 - Ver divergencia registrada em ../plans/divergencias.md.
+
+## Confirmacao de que a consulta aconteceu (2026-12-24)
+
+- Quando falta presenca registrada, o backend marca `confirmacaoPendente` nas listas do paciente e do medico (RN-055 do backend, atras de `ENABLE_CONFIRMACAO_CONSULTA`).
+- `src/components/ConfirmacaoConsultaCard.tsx` mostra a pergunta e chama `POST /api/consultas/:id/confirmacao`. Com ela em aberto, o botao "Finalizar" do medico some.
+- No painel do admin, consulta com horario passado tem os botoes "A consulta aconteceu" e "Nao aconteceu" (`PUT /api/consultas/:id/status`).

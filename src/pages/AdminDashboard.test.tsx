@@ -24,6 +24,7 @@ const api = vi.hoisted(() => ({
   definirEspecialidadesMedico: vi.fn(),
   definirDisponibilidadeMedico: vi.fn(),
   fetchAdminConsultas: vi.fn(),
+  definirDesfechoConsulta: vi.fn(),
   fetchAdminUsuarios: vi.fn(),
   deleteAdminUsuario: vi.fn(),
 }));
@@ -85,6 +86,25 @@ describe('AdminDashboard', () => {
     expect(box).toHaveTextContent('Sem horário ativo na agenda');
     fireEvent.click(within(box).getByRole('button', { name: 'Definir especialidade' }));
     await waitFor(() => expect(api.definirEspecialidadesMedico).toHaveBeenCalledWith('m9', ['Cardiologia', 'Clínica Geral']));
+  });
+
+  it('consulta passada: admin corrige o desfecho; futura e concluída não têm botão', async () => {
+    const nome = (n: string) => ({ paciente: { usuario: { nome: n } }, medico: { usuario: { nome: 'Dr. X' } } });
+    api.fetchAdminConsultas.mockResolvedValue([
+      { id: 'c1', status: 'ACEITA', data: '2020-01-01T12:00:00.000Z', ...nome('Ana') },
+      { id: 'c2', status: 'CANCELADA', data: '2020-01-01T12:00:00.000Z', ...nome('Bia') },
+      { id: 'c3', status: 'ACEITA', data: '2099-01-01T12:00:00.000Z', ...nome('Caio') },
+      { id: 'c4', status: 'CONCLUIDA', data: '2020-01-01T12:00:00.000Z', ...nome('Davi') },
+    ]);
+    api.definirDesfechoConsulta.mockResolvedValue(undefined);
+    await renderPage();
+    fireEvent.click(screen.getAllByRole('tab')[2]);
+    fireEvent.click(await screen.findByRole('button', { name: 'A consulta de Bia aconteceu' }));
+    await waitFor(() => expect(api.definirDesfechoConsulta).toHaveBeenCalledWith('c2', 'CONCLUIDA'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'A consulta de Bia aconteceu' })).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'A consulta de Ana não aconteceu' }));
+    await waitFor(() => expect(api.definirDesfechoConsulta).toHaveBeenCalledWith('c1', 'CANCELADA'));
+    expect(screen.queryByRole('button', { name: /Caio|Davi/ })).not.toBeInTheDocument();
   });
 
   it('admin abre a agenda de domingo de um médico sem horários', async () => {
