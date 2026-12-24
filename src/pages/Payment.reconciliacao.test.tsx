@@ -196,6 +196,46 @@ describe('R2: cartão sem resultado definitivo', () => {
   });
 });
 
+describe('PIX em aberto ao reabrir a tela', () => {
+  it('sem o código: oferece gerar outro, nunca "cartão em análise"', async () => {
+    syncPagamentoMock.mockReset().mockResolvedValue({ pagamento: { id: 'pag-1', status: 'AGUARDANDO', metodo: 'PIX' } });
+    criarPagamentoMock.mockResolvedValue(PIX_PENDENTE);
+    renderPayment();
+    const gerar = await screen.findByRole('button', { name: /gerar novo código pix/i });
+    expect(screen.queryByText(/em análise/i)).not.toBeInTheDocument();
+    await act(async () => { fireEvent.click(gerar); });
+    expect(await screen.findByText('codigo-pix-1')).toBeInTheDocument();
+    expect(screen.queryByText(/você já tem um pix em aberto/i)).not.toBeInTheDocument();
+  });
+
+  it('com o código no sync: mostra o mesmo QR, sem gerar outro', async () => {
+    syncPagamentoMock.mockReset().mockResolvedValue({ ...PIX_PENDENTE, pagamento: { id: 'pag-pix', status: 'AGUARDANDO', metodo: 'PIX' } });
+    renderPayment();
+    expect(await screen.findByText('codigo-pix-1')).toBeInTheDocument();
+    expect(criarPagamentoMock).not.toHaveBeenCalled();
+  });
+
+  it('cobrança venceu com a tela aberta: oferece gerar outra', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    syncPagamentoMock.mockReset().mockResolvedValueOnce({ ...PIX_PENDENTE, pagamento: { id: 'pag-pix', status: 'AGUARDANDO', metodo: 'PIX' } })
+      .mockResolvedValue({ pagamento: { id: 'pag-pix', status: 'FALHOU', metodo: 'PIX' } });
+    renderPayment();
+    expect(await screen.findByText('codigo-pix-1')).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+    expect(screen.getByRole('button', { name: /gerar novo código pix/i })).toBeEnabled();
+  });
+
+  it('PAGAMENTO_BLOQUEADO manda ao suporte, sem dizer "já paga"', async () => {
+    criarPagamentoMock.mockRejectedValue({ response: { status: 409, data: { codigo: 'PAGAMENTO_BLOQUEADO', erro: 'x' } } });
+    renderPayment();
+    const gerar = await screen.findByRole('button', { name: /gerar código pix/i });
+    await act(async () => { fireEvent.click(gerar); });
+    expect(await screen.findByText(/fale com o suporte/i)).toBeInTheDocument();
+    expect(screen.queryByText(/já foi paga/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /gerar código pix/i })).not.toBeInTheDocument();
+  });
+});
+
 describe('R3: trocar de PIX pendente para cartão', () => {
   async function gerarPix() {
     criarPagamentoMock.mockResolvedValue(PIX_PENDENTE);

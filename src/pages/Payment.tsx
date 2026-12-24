@@ -56,6 +56,7 @@ type PaymentResponse = {
     id?: string;
     status?: PaymentStatus;
     valor?: number;
+    metodo?: string;
   };
   pix?: PixData;
   /** Campos ja normalizados por services/api.ts, independentes do gateway atual (Asaas). */
@@ -147,8 +148,14 @@ function isCobrancaEmAndamentoError(error: unknown): boolean {
   return anyErr?.response?.status === 409 && anyErr?.response?.data?.codigo === 'COBRANCA_EM_ANDAMENTO';
 }
 
+// Estorno, contestação ou recusa por risco: o backend não gera outra cobrança (RN-061).
+function isPagamentoBloqueadoError(error: unknown): boolean {
+  const anyErr = error as any;
+  return anyErr?.response?.status === 409 && anyErr?.response?.data?.codigo === 'PAGAMENTO_BLOQUEADO';
+}
+
 function isConsultaJaPagaError(error: unknown): boolean {
-  return (error as any)?.response?.status === 409 && !isCobrancaEmAndamentoError(error);
+  return (error as any)?.response?.status === 409 && !isCobrancaEmAndamentoError(error) && !isPagamentoBloqueadoError(error);
 }
 
 // 403 tambem e usado pelo backend para "consulta ainda nao concluida" (ver
@@ -160,7 +167,7 @@ function isAcessoNegadoError(error: unknown): boolean {
   return !isConsultaNaoConcluidaError(error);
 }
 
-type BlockedReason = 'consulta_nao_concluida' | 'cpf_obrigatorio' | 'consulta_ja_paga' | 'acesso_negado';
+type BlockedReason = 'consulta_nao_concluida' | 'cpf_obrigatorio' | 'consulta_ja_paga' | 'acesso_negado' | 'pagamento_bloqueado';
 
 // Classifica os erros conhecidos do fluxo de pagamento (ver tabela de casos de
 // erro do checklist de validacao) em um blockedReason + mensagem amigavel, sem
@@ -170,6 +177,12 @@ function classifyPaymentError(error: unknown, fallback: string): { blockedReason
     return {
       blockedReason: 'cpf_obrigatorio',
       message: 'Para pagar, complete seu cadastro com CPF.',
+    };
+  }
+  if (isPagamentoBloqueadoError(error)) {
+    return {
+      blockedReason: 'pagamento_bloqueado',
+      message: 'Não é possível gerar outra cobrança para esta consulta. Fale com o suporte pela Ajuda.',
     };
   }
   if (isConsultaJaPagaError(error)) {
@@ -252,11 +265,11 @@ export default function Payment() {
   // uma verificacao manual, para nao criar uma cobranca/QR duplicado.
   const [pixExpired, setPixExpired] = useState(false);
   const [pollTimedOut, setPollTimedOut] = useState(false);
+  // Existe um PIX em aberto, mas o servidor não devolveu o código dele.
+  const [pixSemCodigo, setPixSemCodigo] = useState(false);
   const [checkingExisting, setCheckingExisting] = useState(false);
   const [manualChecking, setManualChecking] = useState(false);
-  const [blockedReason, setBlockedReason] = useState<
-    'consulta_nao_concluida' | 'cpf_obrigatorio' | 'consulta_ja_paga' | 'acesso_negado' | null
-  >(null);
+  const [blockedReason, setBlockedReason] = useState<BlockedReason | null>(null);
   // Paciente sem CPF cadastrado: bloqueia o botao de pagar proativamente, antes
   // de tentar criar o pagamento e receber o 422 do backend.
   const [patientCpfMissing, setPatientCpfMissing] = useState(false);
@@ -397,6 +410,13 @@ export default function Payment() {
             setPaymentData(sync as PaymentResponse);
             setStatus(nextStatus);
             startPolling(consultaId);
+          } else if ((sync as PaymentResponse).pagamento?.metodo === 'PIX') {
+            // PIX em aberto sem o código: gerar outro é seguro, o backend exclui a cobrança
+            // anterior antes de criar a nova.
+            setMethod('pix');
+            setStatus(nextStatus);
+            setPixSemCodigo(true);
+            startPolling(consultaId);
           } else {
             // R2: pagamento pendente sem QR (cartão em análise). Não oferecer nova
             // cobrança; acompanhar pelo mesmo polling do PIX.
@@ -491,6 +511,7 @@ export default function Payment() {
 
         if (!isPendingStatus(nextStatus)) {
           stopPolling();
+          setPixSemCodigo(false);
           releaseCardPending();
           return;
         }
@@ -624,6 +645,7 @@ export default function Payment() {
       setPaymentData(data);
       setStatus(normalizeStatus(data));
       setPixExpired(false);
+      setPixSemCodigo(false);
       startPolling(consultaId);
     } catch (error) {
       if (isSemRespostaError(error) && await retomarPixSemResposta(consultaId)) return;
@@ -913,14 +935,20 @@ export default function Payment() {
               </div>
             )}
 
-            {!paymentData && !checkingExisting && blockedReason !== 'consulta_nao_concluida' && blockedReason !== 'consulta_ja_paga' && (
+            {pixSemCodigo && !paymentData && (
+              <p role="status" style={{ fontSize: 14, color: Colors.textSecondary, marginBottom: 12, lineHeight: 1.5 }}>
+                Você já tem um PIX em aberto para esta consulta. Se já pagou, aguarde: a confirmação aparece aqui. Se ainda não pagou, gere um novo código; o anterior deixa de valer.
+              </p>
+            )}
+
+            {!paymentData && !checkingExisting && blockedReason !== 'consulta_nao_concluida' && blockedReason !== 'consulta_ja_paga' && blockedReason !== 'pagamento_bloqueado' && (
               <button type="button" onClick={createPixPayment} disabled={loading || !consultaId || patientCpfMissing} style={{
                 width: '100%', backgroundColor: Colors.primary, borderRadius: Radius.md, padding: 18,
                 border: 'none', cursor: (loading || !consultaId || patientCpfMissing) ? 'not-allowed' : 'pointer',
                 color: '#fff', fontSize: 16, fontWeight: 700, opacity: (loading || !consultaId || patientCpfMissing) ? 0.6 : 1,
                 boxShadow: `0 6px 12px ${Colors.primary}59`,
               }}>
-                {loading ? 'Gerando PIX…' : 'Gerar código PIX'}
+                {loading ? 'Gerando PIX…' : pixSemCodigo ? 'Gerar novo código PIX' : 'Gerar código PIX'}
               </button>
             )}
 
@@ -969,7 +997,7 @@ export default function Payment() {
                   </a>
                 )}
 
-                {pollTimedOut && !pixExpired && (
+                {pollTimedOut && !pixExpired && isPendingStatus(status) && (
                   <div style={{ width: '100%', textAlign: 'center' }}>
                     <p style={{ fontSize: 12, color: Colors.textMuted, marginBottom: 8 }}>
                       Ainda não recebemos a confirmação do pagamento. Isso pode levar alguns minutos — você pode continuar aguardando ou verificar manualmente.
@@ -980,7 +1008,7 @@ export default function Payment() {
                   </div>
                 )}
 
-                {pixExpired && (
+                {(pixExpired || status === 'FALHOU') && (
                   <button type="button" onClick={createPixPayment} disabled={loading} style={{ width: '100%', backgroundColor: Colors.primary, borderRadius: Radius.md, padding: 16, border: 'none', cursor: 'pointer', color: '#fff', fontWeight: 700, fontSize: 15 }}>
                     Gerar novo código PIX
                   </button>
@@ -1104,7 +1132,7 @@ export default function Payment() {
               )}
 
               {!loadingCartoes && (cartoesSalvos.length === 0 || showNovoCartaoForm)
-                && blockedReason !== 'consulta_ja_paga' && !patientCpfMissing && (
+                && blockedReason !== 'consulta_ja_paga' && blockedReason !== 'pagamento_bloqueado' && !patientCpfMissing && (
                 <div style={{ backgroundColor: Colors.card, borderRadius: 16, padding: 16, boxShadow: '0 2px 8px rgba(0,0,0,0.06)' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
                     <span style={{
