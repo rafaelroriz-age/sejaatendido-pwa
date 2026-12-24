@@ -111,7 +111,7 @@ function AntecipacaoCard({
     <Card style={{ marginBottom: Space.lg }}>
       <span style={{ fontSize: Font.sm, fontWeight: 700, color: Colors.textSecondary, marginBottom: Space.xs, display: 'block' }}>Repasse imediato</span>
       <span style={{ fontSize: Font.xs, color: Colors.textMuted, display: 'block', marginBottom: Space.md }}>
-        O repasse automático ocorre toda segunda-feira, sem custo. Se preferir receber agora, {estimativa ? `é cobrada uma taxa de ${taxaPercentual}% retida pela plataforma.` : 'é cobrada uma taxa retida pela plataforma.'}
+        O repasse automático ocorre toda segunda-feira, sem taxa de antecipação. Se preferir receber agora, {estimativa ? `é cobrada uma taxa de ${taxaPercentual}% retida pela plataforma.` : 'é cobrada uma taxa retida pela plataforma.'}
       </span>
 
       {!confirming ? (
@@ -334,7 +334,7 @@ export default function Earnings() {
     if (repasses.length === 0) {
       return <EmptyState title="Sem histórico" subtitle="Nenhum repasse realizado ainda. Os valores serão repassados toda segunda-feira." />;
     }
-    return repasses.map(r => (
+    const itens = repasses.map(r => (
       <button
         key={r.id}
         type="button"
@@ -360,6 +360,14 @@ export default function Earnings() {
         </Card>
       </button>
     ));
+    return (
+      <>
+        <span style={{ fontSize: Font.xs, color: Colors.textSecondary, display: 'block', marginBottom: Space.md }}>
+          Valores já com a taxa da plataforma e o custo do processamento do pagamento descontados. Toque em um repasse para ver a conta.
+        </span>
+        {itens}
+      </>
+    );
   }
 
   return (

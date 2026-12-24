@@ -154,6 +154,12 @@ export default function RepasseDetail() {
         {/* Info rows */}
         <Card style={{ marginBottom: Space.lg }}>
           {[
+            ...(repasse?.valor_consulta != null && repasse.descontos != null
+              ? [
+                  { label: 'Valor da consulta', value: formatCurrency(repasse.valor_consulta), acao: null as React.ReactNode },
+                  { label: 'Taxas descontadas (plataforma e pagamento)', value: `- ${formatCurrency(repasse.descontos)}`, acao: null as React.ReactNode },
+                ]
+              : []),
             { label: 'Período', value: repasse?.periodo ?? '---', acao: null as React.ReactNode },
             { label: 'Data do repasse', value: repasse?.data_repasse ? new Date(repasse.data_repasse).toLocaleDateString('pt-BR') : '---', acao: null as React.ReactNode },
             {
@@ -185,7 +191,7 @@ export default function RepasseDetail() {
         </Card>
 
         {/* Comprovante */}
-        {repasse?.status === 'concluido' && (
+        {repasse?.status === 'concluido' && repasse.comprovante_url && (
           <button onClick={() => {
             if (!openExternal(repasse?.comprovante_url)) void alertDialog('Comprovante ainda não disponível.');
           }} style={{

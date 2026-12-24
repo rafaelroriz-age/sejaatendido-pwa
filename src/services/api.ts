@@ -1623,6 +1623,25 @@ export interface Repasse {
   chave_pix_destino?: string;
   consultas?: ConsultaRepasse[];
   comprovante_url?: string;
+  /** Valor pago pelo paciente e total descontado (taxa da plataforma + custo do ASAAS), em reais. */
+  valor_consulta?: number;
+  descontos?: number;
+}
+
+// Backend: StatusRepasse (PENDENTE | PROCESSADO | FALHOU) e, na antecipação, PROCESSANDO.
+function mapStatusRepasse(status: unknown): Repasse['status'] {
+  switch (String(status ?? '').toUpperCase()) {
+    case 'PROCESSADO':
+    case 'CONCLUIDO':
+      return 'concluido';
+    case 'FALHOU':
+    case 'ERRO':
+      return 'erro';
+    case 'PROCESSANDO':
+      return 'processando';
+    default:
+      return 'pendente';
+  }
 }
 
 function mapRepasse(r: any): Repasse {
@@ -1632,7 +1651,11 @@ function mapRepasse(r: any): Repasse {
       ? `${new Date(r.cicloRepasse.semanaInicio).toLocaleDateString('pt-BR')} - ${new Date(r.cicloRepasse.semanaFim).toLocaleDateString('pt-BR')}`
       : '',
     valor: (r.valorRepasse ?? 0) / 100,
-    status: (r.status ?? 'PENDENTE').toLowerCase(),
+    status: mapStatusRepasse(r.status),
+    // Só mostra a conta quando ela fecha com o valor repassado.
+    ...(typeof r.valorBruto === 'number' && typeof r.taxaApp === 'number' && r.valorBruto - r.taxaApp === r.valorRepasse
+      ? { valor_consulta: r.valorBruto / 100, descontos: r.taxaApp / 100 }
+      : {}),
     data_repasse: r.dataRepasse ?? r.criadoEm ?? '',
     chave_pix_destino: undefined,
     consultas: r.consulta
