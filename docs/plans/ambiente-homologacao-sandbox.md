@@ -20,6 +20,11 @@ Decisões do usuário: backend de staging separado, hospedagem do front em Docke
 
 # Plano: Ambiente de Homologação (Sandbox)
 
+> **2026-12-23:** a homologação passou a ser hospedada: push em `homolog` publica em
+> `https://homolog.sejaatendido.com.br` (`deploy-homolog.yml`), com `VITE_AMBIENTE=homologacao` (faixa, `noindex` e nome
+> próprio no manifest) e trava contra a API de produção. O desenho completo e o runbook ficam no backend,
+> `docs/operacao/HOMOLOGACAO.md`. O Docker local abaixo segue como alternativa.
+
 ## Problema
 
 Hoje todo `push` em `main` publica direto em produção (GitHub Pages → `sejaatendido.com.br`),
@@ -97,7 +102,7 @@ O `.gitignore` já ignora `.env` e `.env.*`. Crie um `.env` na raiz com:
 
 ```dotenv
 # URL do backend de STAGING (instância separada da produção)
-VITE_API_URL=https://sejaatendido-staging-backend.onrender.com
+VITE_API_URL=https://sejaatendido-backend-staging.onrender.com
 
 VITE_VAPID_PUBLIC_KEY=                            # opcional (push web)
 

@@ -7,3 +7,23 @@ dist
 .env
 .env.*
 .env.example
+.claude/worktrees/
+*.log
+
+# Playwright (saídas, relatórios e screenshots)
+.playwright-mcp/
+test-results/
+playwright-report/
+blob-report/
+# screenshots soltos na raiz (imagens do app ficam em public/ e src/)
+/*.png
+/*.jpg
+/*.jpeg
+/*.webp
+
+# Logs de lotes do backlog-auto
+.claude/logs/
+
+# Automação local do backlog (contém caminhos e estado da máquina)
+/.claude/
+/backlog-auto/

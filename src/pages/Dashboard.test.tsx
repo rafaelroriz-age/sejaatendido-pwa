@@ -50,7 +50,7 @@ describe('Dashboard — botão "Entrar na consulta"', () => {
 
   it('exibe o botão quando status é ACEITA e o meetLink já foi gerado', async () => {
     fetchMinhasConsultasMock.mockResolvedValue([
-      baseConsulta({ status: 'ACEITA', meetLink: 'https://meet.jit.si/SejaAtendido-abc123' }),
+      baseConsulta({ status: 'ACEITA', meetLink: 'https://meet.google.com/SejaAtendido-abc123' }),
     ]);
 
     await renderDashboard();
@@ -72,7 +72,7 @@ describe('Dashboard — botão "Entrar na consulta"', () => {
   it('NÃO exibe o botão quando meetLink existe mas o status ainda não é ACEITA/CONCLUIDA', async () => {
     // Regressão do bug original: o botão checava apenas `meetLink`, ignorando o status.
     fetchMinhasConsultasMock.mockResolvedValue([
-      baseConsulta({ status: 'PENDENTE', meetLink: 'https://meet.jit.si/SejaAtendido-stale' }),
+      baseConsulta({ status: 'PENDENTE', meetLink: 'https://meet.google.com/SejaAtendido-stale' }),
     ]);
 
     await renderDashboard();
@@ -81,17 +81,18 @@ describe('Dashboard — botão "Entrar na consulta"', () => {
     expect(screen.queryByText('Entrar na consulta')).not.toBeInTheDocument();
   });
 
-  it('exibe o botão quando a consulta está CONCLUIDA e o meetLink existe', async () => {
+  it('NÃO exibe o botão quando a consulta está CONCLUIDA, mesmo com meetLink (FE-01, SA35)', async () => {
     fetchMinhasConsultasMock.mockResolvedValue([
-      baseConsulta({ status: 'CONCLUIDA', meetLink: 'https://meet.jit.si/SejaAtendido-abc123' }),
+      baseConsulta({ status: 'CONCLUIDA', meetLink: 'https://meet.google.com/SejaAtendido-abc123' }),
     ]);
 
     await renderDashboard();
 
-    expect(await screen.findByText('Entrar na consulta')).toBeInTheDocument();
+    await screen.findByText('Dr. Teste');
+    expect(screen.queryByText('Entrar na consulta')).not.toBeInTheDocument();
   });
 
-  it('exibe mensagem informativa quando a consulta foi ACEITA mas o backend ainda não gerou o meetLink', async () => {
+  it('exibe alerta operacional quando a consulta foi ACEITA mas o backend ainda não gerou o meetLink', async () => {
     // Cobre o bug conhecido em que o PATCH de aceite não persiste no backend e o
     // meetLink nunca é gerado: o paciente não deve ficar sem nenhum feedback.
     fetchMinhasConsultasMock.mockResolvedValue([
@@ -100,7 +101,7 @@ describe('Dashboard — botão "Entrar na consulta"', () => {
 
     await renderDashboard();
 
-    expect(await screen.findByText(/link da videochamada ainda não está disponível/i)).toBeInTheDocument();
+    expect(await screen.findByText(/ainda não informou o link da videochamada/i)).toBeInTheDocument();
     expect(screen.queryByText('Entrar na consulta')).not.toBeInTheDocument();
   });
 

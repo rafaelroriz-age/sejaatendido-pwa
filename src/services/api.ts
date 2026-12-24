@@ -7,6 +7,7 @@ import {
   saveRefreshToken,
   saveToken,
 } from '../storage/localStorage';
+import { emitSessionExpired, shouldRedirectOnSessionLoss } from '../utils/sessionExpired';
 import type {
   CasoRevisaoStatus,
   DenylistTipo,
@@ -64,6 +65,46 @@ api.interceptors.request.use(
   (error) => Promise.reject(error),
 );
 
+function setAuthHeader(config: RetriableAxiosRequestConfig, accessToken: string) {
+  if (!config.headers) config.headers = new AxiosHeaders();
+  if (config.headers instanceof AxiosHeaders) {
+    config.headers.set('Authorization', `Bearer ${accessToken}`);
+  } else {
+    (config.headers as Record<string, string>).Authorization = `Bearer ${accessToken}`;
+  }
+}
+
+function getAuthHeader(config: RetriableAxiosRequestConfig): string | undefined {
+  const headers = config.headers as AxiosHeaders | Record<string, unknown> | undefined;
+  if (!headers) return undefined;
+  const value = headers instanceof AxiosHeaders ? headers.get('Authorization') : headers.Authorization;
+  return typeof value === 'string' ? value : undefined;
+}
+
+// Single-flight: várias requisições que recebem 401 ao mesmo tempo compartilham UM refresh.
+// O backend faz rotação atômica do refresh token, então um segundo refresh concorrente
+// com o token antigo seria rejeitado e derrubaria a sessão.
+let refreshInFlight: Promise<string | null> | null = null;
+
+export function refreshSessionOnce(): Promise<string | null> {
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      const refreshToken = await getRefreshToken();
+      if (!refreshToken) return null;
+      const result = await refreshAccessToken(refreshToken);
+      if (!result.accessToken) return null;
+      await saveToken(result.accessToken);
+      if (result.refreshToken) await saveRefreshToken(result.refreshToken);
+      return result.accessToken;
+    })()
+      .catch(() => null)
+      .finally(() => {
+        refreshInFlight = null;
+      });
+  }
+  return refreshInFlight;
+}
+
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
@@ -72,42 +113,39 @@ api.interceptors.response.use(
 
     if (status === 401 && originalConfig && !originalConfig._retry) {
       originalConfig._retry = true;
-      try {
-        const refreshToken = await getRefreshToken();
-        if (!refreshToken) {
-          await clearAuthSession();
-          return Promise.reject(error);
-        }
 
-        const refreshResult = await refreshAccessToken(refreshToken);
-        const accessToken: string | undefined = refreshResult.accessToken;
-        const newRefreshToken: string | undefined = refreshResult.refreshToken;
-
-        if (!accessToken) {
-          await clearAuthSession();
-          return Promise.reject(error);
-        }
-
-        await saveToken(accessToken);
-        if (newRefreshToken) await saveRefreshToken(newRefreshToken);
-
-        if (!originalConfig.headers) originalConfig.headers = new AxiosHeaders();
-        if (originalConfig.headers instanceof AxiosHeaders) {
-          originalConfig.headers.set('Authorization', `Bearer ${accessToken}`);
-        } else {
-          (originalConfig.headers as Record<string, string>).Authorization = `Bearer ${accessToken}`;
-        }
+      // Se outro refresh já trocou o token depois que esta requisição saiu, só repete com o novo.
+      const currentToken = await getToken();
+      if (currentToken && getAuthHeader(originalConfig) !== `Bearer ${currentToken}`) {
+        setAuthHeader(originalConfig, currentToken);
         return api.request(originalConfig);
-      } catch {
-        await clearAuthSession();
+      }
+
+      const accessToken = await refreshSessionOnce();
+      if (!accessToken) {
+        await dropSession(Boolean(currentToken), originalConfig.url);
         return Promise.reject(error);
       }
+      setAuthHeader(originalConfig, accessToken);
+      return api.request(originalConfig);
     }
 
-    if (status === 401) await clearAuthSession();
+    if (status === 401) await dropSession(Boolean(await getToken()), originalConfig?.url);
     return Promise.reject(error);
   },
 );
+
+/**
+ * Limpa a sessão após um 401 sem renovação e, se havia token e a requisição não é de
+ * autenticação (login, cadastro, refresh, logout, e-mails), avisa o App para ir ao /login
+ * (evento `app:session-expired`, ver src/utils/sessionExpired.ts).
+ */
+async function dropSession(hadToken: boolean, requestUrl: string | undefined): Promise<void> {
+  await clearAuthSession();
+  if (hadToken && shouldRedirectOnSessionLoss({ requestUrl: requestUrl ?? '' })) {
+    emitSessionExpired();
+  }
+}
 
 // AUTH
 export interface LoginRequest { email: string; senha: string; }
@@ -120,6 +158,7 @@ export interface RegisterRequest {
   crmNumero?: string;
   crmUf?: string;
   crm?: string;
+  especialidade?: string;
   crmCartaoPdfNome?: string;
   crmCartaoPdfBase64?: string;
   crmCartaoPdfMimeType?: 'application/pdf' | string;
@@ -238,13 +277,30 @@ export interface CrmStatusResponse {
   motivo?: string;
 }
 
+// SA121 (contrato R1): `GET /medicos/me/crm/status` do backend (main e backlog/integracao)
+// devolve só os campos da carteirinha, sem `statusAprovacao`/`status`. Sem status explícito o
+// PWA mostrava "Pendente" para todo médico, inclusive aprovado. Quando o status não vem, ele é
+// completado com `medico.status` de `GET /usuarios/me`; se essa leitura falhar, a resposta
+// original segue intacta (comportamento anterior, conservador: PENDENTE).
 export async function fetchCrmStatus(): Promise<CrmStatusResponse> {
   const r = await api.get('/medicos/me/crm/status');
-  return r.data;
+  const data: CrmStatusResponse = r.data ?? { crmCartaoValidado: false };
+  if (data.statusAprovacao || data.status) return data;
+  try {
+    const medico = (await api.get('/usuarios/me')).data?.medico;
+    const statusAprovacao = typeof medico?.status === 'string' ? medico.status : undefined;
+    if (!statusAprovacao) return data;
+    const motivo = data.motivo ?? (typeof medico?.motivoRejeicao === 'string' ? medico.motivoRejeicao : undefined);
+    return { ...data, statusAprovacao, ...(motivo ? { motivo } : {}) };
+  } catch {
+    return data;
+  }
 }
 
+// SA121 (contrato R2): `validarCartaoQrSchema` do backend exige `qr_payload` (main e
+// backlog/integracao); `{ payload }` recebia sempre 400 "Dados inválidos".
 export async function validarCrmQr(payload: string): Promise<CrmStatusResponse> {
-  const r = await api.post('/medicos/me/crm/validar-cartao', { payload });
+  const r = await api.post('/medicos/me/crm/validar-cartao', { qr_payload: payload });
   return r.data;
 }
 
@@ -396,24 +452,14 @@ export async function fetchMedicoPerfil(): Promise<Medico> {
   return normalizeMedico(r.data?.medico ?? r.data);
 }
 
-// Contrato do valor da consulta (2026-08-04): o backend passou a expor um endpoint
-// dedicado para o valor cobrado do paciente, em centavos (`valorConsultaCentavos`).
-// Demais campos de perfil do medico continuam em PUT /medicos/me.
-export async function updateMedicoPerfil(data: { especialidade?: string; bio?: string; valorConsulta?: number; fotoPerfil?: string }): Promise<Medico> {
-  const { valorConsulta, ...outrosCampos } = data;
-  let medico: Medico | undefined;
-
-  if (Object.keys(outrosCampos).length > 0) {
-    const r = await api.put('/medicos/me', outrosCampos);
-    medico = normalizeMedico(r.data?.medico ?? r.data);
-  }
-
-  if (typeof valorConsulta === 'number') {
-    const r = await api.put('/medicos/me/perfil', { valorConsultaCentavos: valorConsulta });
-    medico = normalizeMedico(r.data?.medico ?? r.data);
-  }
-
-  return medico ?? (await fetchMedicoPerfil());
+// Perfil profissional do médico: especialidades e valor da consulta (centavos). A única
+// rota de escrita do backend é PUT /medicos/me/perfil (não existe PUT /medicos/me).
+export async function updateMedicoPerfil(data: { especialidades?: string[]; valorConsulta?: number }): Promise<Medico> {
+  const r = await api.put('/medicos/me/perfil', {
+    ...(data.especialidades ? { especialidades: data.especialidades } : {}),
+    ...(typeof data.valorConsulta === 'number' ? { valorConsultaCentavos: data.valorConsulta } : {}),
+  });
+  return normalizeMedico(r.data?.medico ?? r.data);
 }
 
 export interface SlotsResponse {
@@ -553,6 +599,7 @@ export interface Consulta {
   medico?: Medico;
   paciente?: {
     id?: string;
+    usuarioId?: string;
     nome?: string;
     email?: string;
     telefone?: string;
@@ -567,6 +614,8 @@ export interface Consulta {
   // a consulta (evita N+1 chamadas a /v1/pagamentos/sync/:consultaId por item da lista).
   // Quando ausente, o frontend nao assume nada sobre o pagamento.
   pagamentoStatus?: string;
+  /** ADR-0009: cancelada por ausência do médico e ainda pode ser remarcada (uma vez). */
+  reagendamentoDisponivel?: boolean;
 }
 
 export interface CreateConsultaRequest {
@@ -600,6 +649,7 @@ function normalizeConsulta(raw: any): Consulta {
     meetLink: raw?.meetLink,
     medico: medicoRaw,
     pagamentoStatus: raw?.pagamento?.status ?? raw?.pagamentoStatus ?? raw?.statusPagamento,
+    reagendamentoDisponivel: raw?.reagendamentoDisponivel === true,
     ...(paciente ? { paciente } : {}),
   } as Consulta;
 }
@@ -672,6 +722,32 @@ export async function createConsulta(data: CreateConsultaRequest): Promise<Consu
   throw lastError ?? new Error('Não foi possível criar consulta.');
 }
 
+/**
+ * Sala da videochamada (2026-12-17): o médico cria a sala no serviço dele (Google Meet, Zoom,
+ * Teams) e informa o link aqui. O backend aceita só https desses provedores e avisa o paciente.
+ */
+export async function informarLinkSala(consultaId: string, meetLink: string): Promise<Consulta> {
+  const r = await api.post(`/api/consultas/${consultaId}/link-video`, { meetLink: meetLink.trim() });
+  return normalizeConsulta(r.data);
+}
+
+/** ADR-0009: marca que o participante entrou na sala (idempotente; só em consulta aceita). */
+export async function registrarPresenca(consultaId: string): Promise<void> {
+  await api.post(`/api/consultas/${consultaId}/presenca`);
+}
+
+/** ADR-0009: até 3 próximos horários para remarcar depois da ausência do médico. */
+export async function fetchSlotsReagendamento(consultaId: string): Promise<string[]> {
+  const r = await api.get(`/api/consultas/${consultaId}/reagendamento/slots`);
+  return Array.isArray(r.data?.slots) ? r.data.slots : [];
+}
+
+/** ADR-0009: confirma a nova consulta no horário escolhido (uma única vez). */
+export async function reagendarConsulta(consultaId: string, dataIso: string): Promise<Consulta> {
+  const r = await api.post(`/api/consultas/${consultaId}/reagendar`, { data: dataIso });
+  return normalizeConsulta(r.data);
+}
+
 export async function cancelConsulta(id: string): Promise<void> {
   try {
     await api.delete(`/consultas/${id}`);
@@ -714,6 +790,9 @@ export interface AdminMedico {
   especialidades?: string[];
   usuarioId?: string;
   usuario: { id?: string; nome: string; email: string };
+  /** Só vem em `GET /admin/medicos`: o que o paciente enxerga deste médico. */
+  disponibilidades?: Array<{ diaSemana: number; horaInicio: string; horaFim: string; duracaoSlot: number; ativo: boolean }>;
+  visibilidade?: { aprovado: boolean; especialidade: boolean; agendaAtiva: boolean; visivel: boolean; motivos: string[] };
 }
 
 export interface AdminUsuario {
@@ -725,13 +804,59 @@ export interface AdminUsuario {
   criadoEm?: string;
 }
 
+function toCount(...values: unknown[]): number {
+  for (const v of values) {
+    const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
+    if (typeof n === 'number' && Number.isFinite(n)) return n;
+  }
+  return 0;
+}
+
+// SA121 (contrato A1): o backend devolve o painel aninhado
+// `{ usuarios{total,medicos,medicosAprovados,medicosPendentes,pacientes}, consultas{total,pendentes,concluidas},
+// financeiro{receitaTotalCentavos} }`. O formato plano antigo continua aceito.
+// `receitaTotal` fica em centavos (a tela divide por 100).
+export function normalizeAdminDashboard(raw: any): AdminDashboardStats {
+  const u = raw?.usuarios && typeof raw.usuarios === 'object' ? raw.usuarios : {};
+  const c = raw?.consultas && typeof raw.consultas === 'object' ? raw.consultas : {};
+  const f = raw?.financeiro && typeof raw.financeiro === 'object' ? raw.financeiro : {};
+  const totalMedicos = toCount(raw?.totalMedicos, u.medicos);
+  const medicosAprovados = toCount(raw?.medicosAprovados, u.medicosAprovados);
+  return {
+    totalUsuarios: toCount(raw?.totalUsuarios, u.total),
+    totalMedicos,
+    medicosAprovados,
+    medicosPendentes: toCount(raw?.medicosPendentes, u.medicosPendentes, Math.max(0, totalMedicos - medicosAprovados)),
+    totalPacientes: toCount(raw?.totalPacientes, u.pacientes),
+    totalConsultas: toCount(raw?.totalConsultas, c.total),
+    consultasPendentes: toCount(raw?.consultasPendentes, c.pendentes),
+    consultasConcluidas: toCount(raw?.consultasConcluidas, c.concluidas),
+    receitaTotal: toCount(raw?.receitaTotal, raw?.receitaTotalCentavos, f.receitaTotalCentavos),
+  };
+}
+
 export async function fetchAdminDashboard(): Promise<AdminDashboardStats> {
-  return (await api.get('/admin/dashboard')).data;
+  return normalizeAdminDashboard((await api.get('/admin/dashboard')).data);
+}
+
+// SA121 (contrato A2): `GET /admin/medicos/pendentes` devolve `nome`/`email` planos
+// (sem `usuario`); a tela lê `usuario.nome`. Aceita os dois formatos.
+function normalizeAdminMedico(raw: any): AdminMedico {
+  const usuario = raw?.usuario && typeof raw.usuario === 'object' ? raw.usuario : {};
+  return {
+    ...raw,
+    usuario: {
+      ...usuario,
+      nome: usuario.nome ?? raw?.nome ?? '',
+      email: usuario.email ?? raw?.email ?? '',
+    },
+  };
 }
 
 export async function fetchMedicosPendentes(): Promise<AdminMedico[]> {
   const r = await api.get('/admin/medicos/pendentes');
-  return r.data?.medicos ?? r.data ?? [];
+  const list = r.data?.medicos ?? r.data;
+  return Array.isArray(list) ? list.map(normalizeAdminMedico) : [];
 }
 
 export async function fetchAdminMedicos(): Promise<AdminMedico[]> {
@@ -741,6 +866,16 @@ export async function fetchAdminMedicos(): Promise<AdminMedico[]> {
 
 export async function aprovarMedico(id: string): Promise<void> {
   await api.post(`/admin/medicos/${id}/aprovar`);
+}
+
+export async function definirEspecialidadesMedico(id: string, especialidades: string[]): Promise<void> {
+  await api.patch(`/admin/medicos/${id}/especialidades`, { especialidades });
+}
+
+export type DisponibilidadeAdmin = { diaSemana: number; horaInicio: string; horaFim: string; duracaoSlot: number; ativo: boolean };
+
+export async function definirDisponibilidadeMedico(id: string, disponibilidades: DisponibilidadeAdmin[]): Promise<void> {
+  await api.patch(`/admin/medicos/${id}/disponibilidade`, { disponibilidades });
 }
 
 export async function rejeitarMedico(id: string, motivo: string): Promise<void> {
@@ -923,12 +1058,18 @@ function normalizePagamentoResponse(res: any): PagamentoResponse {
   };
 }
 
+// Criar cobrança passa pelo backend (Render, que pode estar acordando) e pelo Asaas.
+// Com o timeout geral de 10 s o cliente desistia enquanto o servidor seguia cobrando.
+// Revisão pré-lançamento, B1. Se ainda assim não houver resposta, Payment.tsx reconcilia
+// com syncPagamento antes de liberar outra tentativa.
+export const PAGAMENTO_TIMEOUT_MS = 60000;
+
 export async function criarPagamento(data: CriarPagamentoRequest): Promise<PagamentoResponse> {
   const metodo = data.metodoPagamento === 'card' ? 'cartao' : (data.metodoPagamento || 'pix');
   const endpoint = metodo === 'pix' ? '/v1/pagamentos/pix' : '/v1/pagamentos/cartao';
   const body: Record<string, unknown> = { consultaId: data.consultaId };
   if (typeof data.valorCentavos === 'number') body.valorCentavos = data.valorCentavos;
-  const r = await api.post(endpoint, body);
+  const r = await api.post(endpoint, body, { timeout: PAGAMENTO_TIMEOUT_MS });
   return normalizePagamentoResponse(r.data);
 }
 
@@ -973,7 +1114,7 @@ export interface PagamentoCartaoResponse {
 
 export async function pagarComCartaoToken(data: PagarComCartaoTokenRequest): Promise<PagamentoCartaoResponse> {
   if (Boolean(data.token) === Boolean(data.cartaoId)) {
-    throw new Error('Informe exatamente um entre token (cartao novo) e cartaoId (cartao salvo).');
+    throw new Error('Informe exatamente um entre token (cartão novo) e cartaoId (cartão salvo).');
   }
 
   const body: Record<string, unknown> = { consultaId: data.consultaId };
@@ -986,7 +1127,7 @@ export async function pagarComCartaoToken(data: PagarComCartaoTokenRequest): Pro
   if (data.bandeira) body.bandeira = data.bandeira;
   if (data.titular) body.titular = data.titular;
 
-  const r = await api.post('/pagamentos/cartao/token', body);
+  const r = await api.post('/pagamentos/cartao/token', body, { timeout: PAGAMENTO_TIMEOUT_MS });
   return r.data;
 }
 
@@ -1128,7 +1269,9 @@ export async function fetchPreferenciasNotificacao(): Promise<PreferenciasNotifi
     } catch (error) {
       const status = (error as any)?.response?.status;
       if (status === 404 || status === 405) continue;
-      break;
+      // Falha real de carga (5xx, 401, rede, timeout): não cair no cache/padrões, senão a
+      // tela abriria o formulário padrão e salvar sobrescreveria as preferências do servidor.
+      throw error;
     }
   }
 
@@ -1141,7 +1284,12 @@ export async function fetchPreferenciasNotificacao(): Promise<PreferenciasNotifi
   }
 }
 
-export async function savePreferenciasNotificacao(data: PreferenciasNotificacao): Promise<void> {
+export interface SavePreferenciasResult {
+  /** true = algum endpoint aceitou o PUT; false = nenhum endpoint existe (404/405) e só a cópia local foi gravada. */
+  persistidoNoServidor: boolean;
+}
+
+export async function savePreferenciasNotificacao(data: PreferenciasNotificacao): Promise<SavePreferenciasResult> {
   const payload = {
     pushEnabled: data.pushEnabled,
     emailEnabled: data.emailEnabled,
@@ -1161,10 +1309,12 @@ export async function savePreferenciasNotificacao(data: PreferenciasNotificacao)
   ];
 
   let shouldThrow = false;
+  let persistidoNoServidor = false;
   for (const endpoint of endpoints) {
     try {
       await api.put(endpoint, payload, { timeout: 15000 });
       shouldThrow = false;
+      persistidoNoServidor = true;
       break;
     } catch (error) {
       const status = (error as any)?.response?.status;
@@ -1178,12 +1328,13 @@ export async function savePreferenciasNotificacao(data: PreferenciasNotificacao)
     throw new Error('Não foi possível salvar preferências de notificação no backend.');
   }
 
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined') return { persistidoNoServidor };
   try {
     window.localStorage.setItem(NOTIFICATION_PREFS_STORAGE_KEY, JSON.stringify(payload));
   } catch {
     // ignore local persistence failures
   }
+  return { persistidoNoServidor };
 }
 
 export interface WhatsappTestResponse {
@@ -1307,17 +1458,22 @@ export async function sendFrontendTelemetryEvent(
     }
   }
 
-  const endpoints = ['/telemetria/eventos-frontend', '/telemetria/eventos', '/telemetry/events'];
-  for (const endpoint of endpoints) {
-    try {
-      await api.post(endpoint, payload, { timeout: 5000 });
-      return;
-    } catch (error) {
-      const status = (error as any)?.response?.status;
-      if (status === 404 || status === 405) continue;
-      return;
-    }
+  // Envio ao backend desligado por padrão: as rotas antigas não existem e cada evento
+  // gerava 3 POSTs com 404. Para ligar, defina VITE_TELEMETRY_EVENTS_PATH com UMA rota.
+  const endpoint = getTelemetryEventsPath();
+  if (!endpoint) return;
+  try {
+    await api.post(endpoint, payload, { timeout: 5000 });
+  } catch {
+    // telemetria é opcional; não quebra a UX
   }
+}
+
+/** Rota única de eventos de telemetria (vazia = envio desligado). */
+export function getTelemetryEventsPath(): string {
+  const raw = String(import.meta.env.VITE_TELEMETRY_EVENTS_PATH ?? '').trim();
+  if (!raw) return '';
+  return raw.startsWith('/') ? raw : `/${raw}`;
 }
 
 export interface PushTokenPayload {
@@ -1427,19 +1583,15 @@ export interface SaldoMedico {
   ganhos_semana: number[];
   // Percentual de taxa cobrado quando o medico solicita repasse imediato (antecipacao).
   // Ver docs/decisions/adr-0002-estrategia-repasse-medico.md. Enquanto o backend nao
-  // retorna esse valor, usamos DEFAULT_TAXA_REPASSE_IMEDIATO_PERCENTUAL como fallback.
-  taxa_repasse_imediato_percentual?: number;
+  // retorna esse valor ele fica `null` e a UI NAO estima taxa/liquido (nao ha percentual
+  // padrao assumido no cliente). Recomenda-se tornar o campo obrigatorio no contrato.
+  taxa_repasse_imediato_percentual?: number | null;
   // Valor retido temporariamente por janela de seguranca antifraude antes de poder
   // ser liberado para repasse imediato (ver docs/arquitetura.md, ADR-02). Undefined
   // quando o backend ainda nao suporta o campo.
   saldo_retido?: number;
   previsao_liberacao?: string;
 }
-
-// Repasse padrao (automatico, ciclo semanal) nao cobra taxa. Repasse imediato
-// (antecipacao a pedido do medico) cobra essa taxa, retida pela plataforma,
-// enquanto o backend nao confirma um percentual configuravel (ver ADR 0002).
-export const DEFAULT_TAXA_REPASSE_IMEDIATO_PERCENTUAL = 5;
 
 export interface ConsultaRepasse {
   id: string;
@@ -1491,8 +1643,11 @@ export async function fetchSaldoMedico(): Promise<SaldoMedico> {
     saldo_pendente: (raw.saldoPendenteCentavos ?? 0) / 100,
     ganhos_hoje: (raw.ganhosHojeCentavos ?? 0) / 100,
     proximo_repasse: raw.proximoRepasse ?? '',
-    ganhos_semana: raw.ganhosSemana ?? [0, 0, 0, 0, 0, 0, 0],
-    taxa_repasse_imediato_percentual: raw.taxaRepasseImediatoPercentual ?? undefined,
+    // SA121 (contrato F2): o backend soma `valorRepasse` (centavos) por dia da semana.
+    ganhos_semana: Array.isArray(raw.ganhosSemana)
+      ? raw.ganhosSemana.map((v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v / 100 : 0))
+      : [0, 0, 0, 0, 0, 0, 0],
+    taxa_repasse_imediato_percentual: typeof raw.taxaRepasseImediatoPercentual === 'number' ? raw.taxaRepasseImediatoPercentual : null,
     saldo_retido: typeof raw.saldoRetidoCentavos === 'number' ? raw.saldoRetidoCentavos / 100 : undefined,
     previsao_liberacao: raw.previsaoLiberacao ?? undefined,
   };
@@ -1524,11 +1679,14 @@ export interface RepasseImediatoResult {
 // informado, o backend deve antecipar o saldo disponivel integral.
 export async function solicitarRepasseImediato(valorCentavos?: number): Promise<RepasseImediatoResult> {
   const body = valorCentavos !== undefined ? { valorCentavos } : {};
-  const raw = (await api.post('/medicos/me/repasses/imediato', body)).data;
+  const data = (await api.post('/medicos/me/repasses/imediato', body)).data ?? {};
+  // SA121 (contrato F1): o backend responde 201 `{ antecipacao: { id, valorSolicitadoCentavos,
+  // taxaCentavos, valorLiquidoCentavos } }`; o formato plano antigo continua aceito.
+  const raw = data.antecipacao && typeof data.antecipacao === 'object' ? data.antecipacao : data;
   return {
     taxa: (raw.taxaCentavos ?? 0) / 100,
     valor_liquido: (raw.valorLiquidoCentavos ?? 0) / 100,
-    repasse: mapRepasse(raw.repasse ?? raw),
+    repasse: mapRepasse(data.repasse ?? { ...raw, valorRepasse: raw.valorRepasse ?? raw.valorLiquidoCentavos }),
   };
 }
 
@@ -1573,19 +1731,154 @@ export async function fetchChatsUsuario(userId: string): Promise<ChatSummary[]> 
   return list.map(normalizeChatSummary);
 }
 
-export async function fetchMensagensChat(chatId: string, limit = 50, cursor?: string): Promise<ChatMessage[]> {
-  const r = await api.get(`/api/chats/${chatId}/mensagens`, { params: { limit, ...(cursor ? { cursor } : {}) } });
-  return r.data;
+// SA121 (contrato C1/C2): o backend guarda `{ id, consultaId, remetenteId, destinatarioId,
+// mensagem, lidaEm, criadoEm }` e lista em `{ mensagens: [...] }` do mais novo para o mais
+// antigo. A tela usa `{ id, texto, remetente{id}, criadoEm }` em ordem cronológica.
+export function normalizeChatMessage(raw: any): ChatMessage {
+  const remetente = raw?.remetente && typeof raw.remetente === 'object' ? raw.remetente : undefined;
+  return {
+    id: String(raw?.id ?? ''),
+    texto: String(raw?.texto ?? raw?.mensagem ?? ''),
+    remetente: {
+      id: String(remetente?.id ?? raw?.remetenteId ?? ''),
+      ...(typeof remetente?.nome === 'string' ? { nome: remetente.nome } : {}),
+    },
+    criadoEm: String(raw?.criadoEm ?? raw?.createdAt ?? ''),
+  };
 }
 
-export async function enviarMensagem(chatId: string, texto: string): Promise<ChatMessage> {
-  const r = await api.post(`/api/chats/${chatId}/mensagens`, { texto });
-  return r.data;
+function chatMessageTime(m: ChatMessage): number {
+  const t = Date.parse(m.criadoEm);
+  return Number.isNaN(t) ? 0 : t;
+}
+
+export async function fetchMensagensChat(chatId: string, limit = 50, cursor?: string): Promise<ChatMessage[]> {
+  const r = await api.get(`/api/chats/${chatId}/mensagens`, { params: { limit, ...(cursor ? { cursor } : {}) } });
+  // O backend lista do mais novo para o mais antigo: inverte antes do sort estável para que
+  // mensagens com o mesmo `criadoEm` também fiquem em ordem crescente.
+  const list: unknown[] = Array.isArray(r.data?.mensagens)
+    ? [...r.data.mensagens].reverse()
+    : (Array.isArray(r.data) ? r.data : []);
+  return list.map(normalizeChatMessage).sort((a, b) => chatMessageTime(a) - chatMessageTime(b));
+}
+
+// `destinatarioId` é o id de USUÁRIO da outra parte da consulta (o backend responde 400
+// "Destinatário inválido" para qualquer outro valor).
+export async function enviarMensagem(chatId: string, texto: string, destinatarioId: string): Promise<ChatMessage> {
+  const r = await api.post(`/api/chats/${chatId}/mensagens`, { destinatarioId, mensagem: texto });
+  return normalizeChatMessage(r.data);
 }
 
 export async function iniciarChat(consultaId: string): Promise<{ chatId: string }> {
   const r = await api.post('/api/chats/iniciar', { consultaId });
   return r.data;
+}
+
+// ── Suporte por chamados (backend: /api/tickets e /admin/tickets, atrás de ENABLE_TICKETS) ──
+export type TicketCategoria =
+  | 'PAGAMENTO_REEMBOLSO' | 'MEDICO_NAO_COMPARECEU' | 'PACIENTE_NAO_COMPARECEU' | 'LINK_VIDEO'
+  | 'PROBLEMA_TECNICO' | 'CADASTRO_CRM' | 'REPASSE' | 'CONDUTA' | 'LGPD_TITULAR' | 'OUTRO';
+export type TicketStatus = 'ABERTO' | 'EM_ATENDIMENTO' | 'AGUARDANDO_USUARIO' | 'RESOLVIDO' | 'FECHADO';
+export type TicketPrioridade = 'BAIXA' | 'NORMAL' | 'ALTA' | 'URGENTE';
+
+export interface TicketResumo {
+  id: string;
+  protocolo: string;
+  consultaId?: string | null;
+  categoria: TicketCategoria;
+  prioridade: TicketPrioridade;
+  status: TicketStatus;
+  assunto: string;
+  prazoPrimeiraResposta: string;
+  prazoResolucao: string;
+  primeiraRespostaEm?: string | null;
+  resolvidoEm?: string | null;
+  notaAtendimento?: number | null;
+  criadoEm: string;
+  atualizadoEm: string;
+  vencido?: boolean;
+  usuario?: { id: string; nome: string; tipo: string; email?: string };
+}
+
+export interface TicketMensagemItem {
+  id: string;
+  autorTipo: 'USUARIO' | 'ADMIN' | 'SISTEMA';
+  mensagem: string;
+  interna?: boolean;
+  criadoEm: string;
+}
+
+export interface TicketDetalhe extends TicketResumo {
+  mensagens: TicketMensagemItem[];
+}
+
+/**
+ * Com ENABLE_TICKETS desligada o backend responde 404 "Rota não encontrada" em /api/tickets*.
+ * Um 404 "Chamado não encontrado" (id inexistente) NÃO conta: é erro normal da tela.
+ */
+export function suporteIndisponivel(error: unknown): boolean {
+  if (!axios.isAxiosError(error) || error.response?.status !== 404) return false;
+  const msg = (error.response?.data as { erro?: string } | undefined)?.erro;
+  return !msg || msg === 'Rota não encontrada';
+}
+
+export async function fetchMeusChamados(): Promise<TicketResumo[]> {
+  const r = await api.get('/api/tickets');
+  return Array.isArray(r.data?.tickets) ? r.data.tickets : [];
+}
+
+export async function fetchChamado(id: string): Promise<TicketDetalhe> {
+  const r = await api.get(`/api/tickets/${id}`);
+  return r.data.ticket;
+}
+
+export async function abrirChamado(data: {
+  categoria: TicketCategoria;
+  assunto: string;
+  mensagem: string;
+  consultaId?: string | null;
+}): Promise<{ ticket: { id: string; protocolo: string }; existente: boolean }> {
+  const body = { ...data, consultaId: data.consultaId || undefined };
+  const r = await api.post('/api/tickets', body);
+  return r.data;
+}
+
+export async function responderChamado(id: string, mensagem: string): Promise<void> {
+  await api.post(`/api/tickets/${id}/mensagens`, { mensagem });
+}
+
+export async function avaliarChamado(id: string, nota: number): Promise<void> {
+  await api.post(`/api/tickets/${id}/avaliacao`, { nota });
+}
+
+export async function fetchChamadosAdmin(filtros: {
+  status?: TicketStatus;
+  vencidos?: boolean;
+} = {}): Promise<{ total: number; itens: TicketResumo[] }> {
+  const params: Record<string, string> = {};
+  if (filtros.status) params.status = filtros.status;
+  if (filtros.vencidos) params.vencidos = 'true';
+  const r = await api.get('/admin/tickets', { params });
+  return { total: r.data?.total ?? 0, itens: Array.isArray(r.data?.itens) ? r.data.itens : [] };
+}
+
+export async function fetchChamadoAdmin(id: string): Promise<TicketDetalhe> {
+  const r = await api.get(`/admin/tickets/${id}`);
+  return r.data.ticket;
+}
+
+export async function responderChamadoAdmin(
+  id: string,
+  data: { mensagem: string; interna?: boolean; status?: TicketStatus },
+): Promise<void> {
+  await api.post(`/admin/tickets/${id}/mensagens`, data);
+}
+
+export async function atualizarChamadoAdmin(
+  id: string,
+  data: { status?: TicketStatus; prioridade?: TicketPrioridade },
+): Promise<void> {
+  await api.patch(`/admin/tickets/${id}`, data);
 }
 
 export default api;

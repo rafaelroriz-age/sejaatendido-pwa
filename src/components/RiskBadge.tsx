@@ -11,7 +11,7 @@ export default function RiskBadge({ faixa, score }: Props) {
   const alto = isRiscoAlto(faixa);
   const medio = isRiscoMedio(faixa);
   const bg = alto ? Colors.errorLight : medio ? Colors.warningLight : Colors.successLight;
-  const color = alto ? Colors.error : medio ? Colors.warning : Colors.success;
+  const color = alto ? Colors.errorText : medio ? Colors.warning : Colors.successText;
   const label = (faixa && RISCO_FAIXA_LABEL[faixa as RiscoFaixa]) || 'Risco desconhecido';
 
   return (
