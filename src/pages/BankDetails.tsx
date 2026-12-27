@@ -540,7 +540,7 @@ export default function BankDetails() {
               style={inputStyle}
             />
             <p id="senha-chave-pix-ajuda" style={{ fontSize: 13, color: Colors.textSecondary, marginTop: 6 }}>
-              Por segurança, depois da troca os repasses ficam retidos por 24 horas.
+              Por segurança, depois da troca os repasses ficam retidos por 24 horas e saem no envio seguinte (diário, às 8h).
             </p>
           </div>
         )}
