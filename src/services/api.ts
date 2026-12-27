@@ -1604,6 +1604,9 @@ export interface SaldoMedico {
   // quando o backend ainda nao suporta o campo.
   saldo_retido?: number;
   previsao_liberacao?: string;
+  // O que o repasse imediato paga agora: consultas fora do ciclo semanal e sem retenção. O saldo a
+  // liberar ja esta no ciclo de segunda-feira e nao pode ser antecipado. Undefined em backend antigo.
+  saldo_disponivel_antecipacao?: number;
 }
 
 export interface ConsultaRepasse {
@@ -1685,6 +1688,8 @@ export async function fetchSaldoMedico(): Promise<SaldoMedico> {
       : [0, 0, 0, 0, 0, 0, 0],
     taxa_repasse_imediato_percentual: typeof raw.taxaRepasseImediatoPercentual === 'number' ? raw.taxaRepasseImediatoPercentual : null,
     saldo_retido: typeof raw.saldoRetidoCentavos === 'number' ? raw.saldoRetidoCentavos / 100 : undefined,
+    saldo_disponivel_antecipacao:
+      typeof raw.saldoDisponivelAntecipacaoCentavos === 'number' ? raw.saldoDisponivelAntecipacaoCentavos / 100 : undefined,
     previsao_liberacao: raw.previsaoLiberacao ?? undefined,
   };
 }

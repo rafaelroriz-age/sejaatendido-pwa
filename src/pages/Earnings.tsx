@@ -430,7 +430,8 @@ export default function Earnings() {
       <div style={{ padding: 20, paddingTop: Space.lg }}>
         {!loading && !semDadosBancarios && (
           <AntecipacaoCard
-            saldoDisponivel={saldo?.saldo_a_liberar ?? 0}
+            // Nunca o saldo a liberar: esse valor já está no repasse de segunda-feira.
+            saldoDisponivel={saldo?.saldo_disponivel_antecipacao ?? 0}
             taxaPercentual={saldo?.taxa_repasse_imediato_percentual ?? null}
             confirming={antecipacaoConfirmando}
             loading={antecipacaoLoading}

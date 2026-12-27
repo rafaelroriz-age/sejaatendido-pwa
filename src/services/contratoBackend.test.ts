@@ -204,6 +204,7 @@ describe('repasse e saldo (F1/F2)', () => {
           proximoRepasse: null,
           taxaRepasseImediatoPercentual: 5,
           saldoRetidoCentavos: 0,
+          saldoDisponivelAntecipacaoCentavos: 1250,
           previsaoLiberacao: null,
         }),
       ),
@@ -211,6 +212,7 @@ describe('repasse e saldo (F1/F2)', () => {
 
     const s = await fetchSaldoMedico();
 
+    expect(s.saldo_disponivel_antecipacao).toBe(12.5);
     expect(s.ganhos_semana).toEqual([0, 0, 0, 80, 0.5, 0, 0]);
     expect(s.ganhos_hoje).toBe(80);
   });
