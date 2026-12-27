@@ -35,6 +35,7 @@ function baseSaldo(overrides: Partial<SaldoMedico> = {}): SaldoMedico {
   return {
     saldo_a_liberar: 100,
     saldo_pendente: 50,
+    saldo_disponivel_antecipacao: 100,
     ganhos_hoje: 0,
     proximo_repasse: '2026-05-15',
     ganhos_semana: [0, 0, 0, 0, 0, 0, 0],
@@ -124,7 +125,7 @@ describe('Earnings — repasse imediato (antecipação mediante taxa)', () => {
       repasse: baseRepasse({ id: 'repasse-imediato-1', status: 'processando' }),
     });
 
-    fetchSaldoMedicoMock.mockResolvedValue(baseSaldo({ saldo_a_liberar: 100.1, taxa_repasse_imediato_percentual: 5 }));
+    fetchSaldoMedicoMock.mockResolvedValue(baseSaldo({ saldo_disponivel_antecipacao: 100.1, taxa_repasse_imediato_percentual: 5 }));
     await renderEarnings();
 
     fireEvent.click(await screen.findByText('Solicitar repasse imediato'));
@@ -166,7 +167,15 @@ describe('Earnings — repasse imediato (antecipação mediante taxa)', () => {
   });
 
   it('não exibe a opção de repasse imediato quando não há saldo disponível', async () => {
-    fetchSaldoMedicoMock.mockResolvedValue(baseSaldo({ saldo_a_liberar: 0 }));
+    fetchSaldoMedicoMock.mockResolvedValue(baseSaldo({ saldo_disponivel_antecipacao: 0 }));
+
+    await renderEarnings();
+
+    expect(screen.queryByText('Solicitar repasse imediato')).not.toBeInTheDocument();
+  });
+
+  it('não oferece antecipar o saldo a liberar, que já está no repasse de segunda-feira', async () => {
+    fetchSaldoMedicoMock.mockResolvedValue(baseSaldo({ saldo_a_liberar: 90, saldo_disponivel_antecipacao: undefined }));
 
     await renderEarnings();
 
