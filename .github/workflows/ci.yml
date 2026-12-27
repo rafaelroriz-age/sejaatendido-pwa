@@ -26,9 +26,13 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Testes
+        run: npm test
+
       - name: Build
         run: npm run build
         env:
-          # config/api.ts exige VITE_API_URL em build de produção.
+          # src/config/api.ts não exige VITE_API_URL: sem ela, em build de produção usa
+          # fallback (https://sejaatendido-backend.onrender.com) e só emite console.warn.
           VITE_API_URL: ${{ secrets.VITE_API_URL_STAGING || 'https://sejaatendido-staging-backend.onrender.com' }}
           VITE_VAPID_PUBLIC_KEY: ${{ secrets.VITE_VAPID_PUBLIC_KEY }}

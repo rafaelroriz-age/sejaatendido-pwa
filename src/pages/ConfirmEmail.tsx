@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { confirmEmailRequest, resendConfirmEmailRequest } from '../services/api';
+import { getToken } from '../storage/localStorage';
+import { handleApiError } from '../utils/errorHandler';
 import Colors from '../theme/colors';
 import { Icon } from '../components/Icon';
 
@@ -15,28 +17,36 @@ export default function ConfirmEmail() {
   const [resendLoading, setResendLoading] = useState(false);
   const [resendMessage, setResendMessage] = useState('');
   const [resendError, setResendError] = useState('');
+  const [needsLogin, setNeedsLogin] = useState(false);
 
-  useEffect(() => {
-    if (token) { doConfirm(); }
-    else { setStatus('error'); setMessage('Token de confirmação não encontrado.'); }
-  }, [token]);
-
-  async function doConfirm() {
+  const doConfirm = useCallback(async () => {
     setStatus('loading');
     try {
       await confirmEmailRequest(token);
       setStatus('success');
       setMessage('Seu email foi confirmado com sucesso!');
-    } catch (error: any) {
+    } catch (error: unknown) {
       setStatus('error');
-      setMessage(error?.response?.data?.message || error?.response?.data?.error || 'Não foi possível confirmar o email. Tente novamente.');
+      setMessage(handleApiError(error));
     }
-  }
+  }, [token]);
+
+  useEffect(() => {
+    if (token) { doConfirm(); }
+    else { setStatus('error'); setMessage('Token de confirmação não encontrado.'); }
+  }, [token, doConfirm]);
 
   async function handleResendConfirmEmail() {
-    setResendLoading(true);
     setResendMessage('');
     setResendError('');
+    // Sem sessão o backend não identifica o usuário (401): não chama a API.
+    const session = await getToken();
+    if (!session) {
+      setNeedsLogin(true);
+      return;
+    }
+    setNeedsLogin(false);
+    setResendLoading(true);
     try {
       await resendConfirmEmailRequest();
       setResendMessage('Email de confirmação reenviado! Verifique sua caixa de entrada.');
@@ -52,7 +62,7 @@ export default function ConfirmEmail() {
       <div style={{ backgroundColor: Colors.card, borderRadius: 24, padding: 36, textAlign: 'center', width: '100%', maxWidth: 380, boxShadow: '0 8px 20px rgba(0,0,0,0.08)' }}>
         {status === 'loading' && (
           <>
-            <div className="spinner" style={{ margin: '0 auto 20px' }} />
+            <div className="spinner spinner--primary" style={{ margin: '0 auto 20px' }} />
             <h2 style={{ fontSize: 22, fontWeight: 800, color: Colors.textPrimary, marginBottom: 10, letterSpacing: -0.3 }}>Confirmando email...</h2>
             <p style={{ fontSize: 15, color: Colors.textSecondary, lineHeight: '22px' }}>Aguarde um momento</p>
           </>
@@ -82,6 +92,14 @@ export default function ConfirmEmail() {
             </button>
             {resendMessage && <p style={{ marginTop: 12, marginBottom: 0, fontSize: 14, color: Colors.success }}>{resendMessage}</p>}
             {resendError && <p style={{ marginTop: 12, marginBottom: 0, fontSize: 14, color: Colors.error }}>{resendError}</p>}
+            {needsLogin && (
+              <>
+                <p style={{ marginTop: 12, marginBottom: 0, fontSize: 14, color: Colors.textSecondary, lineHeight: '20px' }}>Para reenviar o e-mail, entre na sua conta primeiro.</p>
+                <button onClick={() => navigate('/login')} style={{ width: '100%', backgroundColor: Colors.primary, borderRadius: 14, padding: 16, border: 'none', cursor: 'pointer', marginTop: 12, boxShadow: `0 4px 8px ${Colors.primary}4D` }}>
+                  <span style={{ color: '#fff', fontSize: 16, fontWeight: 700 }}>Entrar</span>
+                </button>
+              </>
+            )}
             <button onClick={() => navigate('/login', { replace: true })} style={{ background: 'none', border: 'none', marginTop: 16, padding: 8, cursor: 'pointer' }}>
               <span style={{ color: Colors.primary, fontSize: 15, fontWeight: 600 }}>Voltar para Login</span>
             </button>

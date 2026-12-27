@@ -2,10 +2,15 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import './styles/global.css';
+import { installGlobalErrorHandlers } from './utils/globalErrorHandlers';
+import { installChunkReload } from './utils/chunkReload';
 
 if (import.meta.env.PROD && import.meta.env.VITE_MOCK === 'true') {
   throw new Error('VITE_MOCK=true não é permitido em produção.');
 }
+
+installGlobalErrorHandlers();
+installChunkReload();
 
 async function prepare() {
   if (import.meta.env.VITE_MOCK === 'true') {

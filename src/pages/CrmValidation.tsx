@@ -1,43 +1,44 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 import { useNavigate } from 'react-router-dom';
-import jsQR from 'jsqr';
+import { decodeQrFromImageData, shouldScan } from '../utils/qrScan';
 import { fetchCrmStatus, validarCrmCarteira, validarCrmQr, CrmStatusResponse } from '../services/api';
 import { getUser, saveUser } from '../storage/localStorage';
 import { showErrorAlert } from '../utils/errorHandler';
-import Colors, { Font, Space, Radius } from '../theme/colors';
+import Colors, { Font, Space, Radius, Gradients } from '../theme/colors';
 import { Icon } from '../components/Icon';
 import axios from 'axios';
+import { normalizeCrmStatus, readExplicitCrmStatus } from '../utils/crmStatus';
+import { isPdfFile, MAX_PDF_SIZE_BYTES } from '../utils/pdfFile';
+import { useVoltar } from '../hooks/useVoltar';
 
 type ActionState = 'idle' | 'scanning' | 'loading' | 'success' | 'error';
 type ApprovalState = 'nao-enviado' | 'pendente' | 'aprovado' | 'rejeitado';
 
-const MAX_PDF_SIZE_BYTES = 5 * 1024 * 1024; // 5MB
-
-function isPdfFile(file: File): boolean {
-  const hasPdfMime = file.type === 'application/pdf';
-  const hasPdfExtension = file.name.toLowerCase().endsWith('.pdf');
-  return hasPdfMime || hasPdfExtension;
-}
-
 function getApprovalState(status: CrmStatusResponse | null): ApprovalState {
   if (!status) return 'nao-enviado';
-  if (status.statusAprovacao === 'APROVADO') return 'aprovado';
-  if (status.statusAprovacao === 'REJEITADO') return 'rejeitado';
-  if (status.statusAprovacao === 'PENDENTE') return 'pendente';
-  if (status.crmCartaoValidado) return 'aprovado';
-  return 'nao-enviado';
+  // Desde 2026-11-15 o backend não aprova o médico só pela carteira validada:
+  // a aprovação final é do admin. Sem status explícito, carteira validada = em análise.
+  if (readExplicitCrmStatus(status) === null && !status.crmCartaoValidado) return 'nao-enviado';
+  const approval = normalizeCrmStatus(status);
+  if (approval === 'APROVADO') return 'aprovado';
+  if (approval === 'REJEITADO') return 'rejeitado';
+  return 'pendente';
 }
 
 function origemLabel(origem?: string | null): string | null {
   if (origem === 'PDF_CARTEIRA') return 'PDF da carteira do CRM';
-  if (origem === 'QR_PAYLOAD') return 'QR Code (fluxo legado)';
+  if (origem === 'QR_PAYLOAD') return 'QR Code';
   return null;
 }
 
 export default function CrmValidation() {
   const navigate = useNavigate();
+  const voltar = useVoltar();
   const [status, setStatus] = useState<CrmStatusResponse | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(true);
+  const [statusLoadFailed, setStatusLoadFailed] = useState(false);
+  const modalRef = useRef<HTMLDivElement>(null);
 
   // Shared action feedback (used by PDF upload, camera scan and paste)
   const [actionState, setActionState] = useState<ActionState>('idle');
@@ -59,25 +60,33 @@ export default function CrmValidation() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number>(0);
+  const lastScanRef = useRef<number>(0);
   const [pasteMode, setPasteMode] = useState(false);
   const [pastePayload, setPastePayload] = useState('');
 
   const approvalState = getApprovalState(status);
   const origem = origemLabel(status?.crmCartaoOrigem);
 
+  // Modal da câmera: foco inicial, trap de Tab, Escape fecha e foco volta ao botão que abriu.
+  useFocusTrap(cameraOpen, modalRef, () => closeCamera());
+
   // ── Load current CRM status ─────────────────────────────────────────────────
-  useEffect(() => {
+  const loadStatus = useCallback(() => {
+    setLoadingStatus(true);
+    setStatusLoadFailed(false);
     fetchCrmStatus()
       .then((result) => {
         setStatus(result);
         setShowSendSection(getApprovalState(result) !== 'aprovado');
       })
       .catch(() => {
-        // If endpoint doesn't exist yet, show as unvalidated
-        setStatus({ crmCartaoValidado: false });
+        // Falha ao carregar NÃO equivale a "não validado": mostra erro com retry.
+        setStatusLoadFailed(true);
       })
       .finally(() => setLoadingStatus(false));
   }, []);
+
+  useEffect(() => { loadStatus(); }, [loadStatus]);
 
   async function persistUserCrmInfo(result: CrmStatusResponse) {
     const user = await getUser();
@@ -196,18 +205,22 @@ export default function CrmValidation() {
       rafRef.current = requestAnimationFrame(tick);
       return;
     }
+    const now = performance.now();
+    if (!shouldScan(now, lastScanRef.current)) {
+      rafRef.current = requestAnimationFrame(tick);
+      return;
+    }
+    lastScanRef.current = now;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const code = jsQR(imageData.data, imageData.width, imageData.height, {
-      inversionAttempts: 'dontInvert',
-    });
-    if (code?.data) {
+    const text = decodeQrFromImageData(imageData.data, imageData.width, imageData.height);
+    if (text) {
       closeCamera();
-      submitQrPayload(code.data);
+      submitQrPayload(text);
     } else {
       rafRef.current = requestAnimationFrame(tick);
     }
@@ -262,17 +275,16 @@ export default function CrmValidation() {
     <div style={{ minHeight: '100vh', backgroundColor: Colors.bg }}>
       {/* Header */}
       <div style={{
-        background: `linear-gradient(135deg, ${Colors.doctor}, #26A69A)`,
+        background: Gradients.doctorHeader,
         padding: '28px 20px 20px',
         borderRadius: `0 0 ${Radius.xl}px ${Radius.xl}px`,
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
       }}>
-        <button onClick={() => navigate(-1)}
-          style={{ color: '#fff', fontSize: Font.sm, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}>
+        <button onClick={voltar}
+          style={{ justifySelf: 'start', color: '#fff', fontSize: Font.sm, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}>
           ← Voltar
         </button>
         <span style={{ color: '#fff', fontSize: Font.lg - 2, fontWeight: 800 }}>Validação do CRM</span>
-        <div style={{ width: 60 }} />
       </div>
 
       <div style={{ padding: 20 }}>
@@ -284,6 +296,22 @@ export default function CrmValidation() {
           {loadingStatus ? (
             <div style={{ display: 'flex', justifyContent: 'center', padding: 24 }}>
               <div className="spinner--primary spinner" />
+            </div>
+          ) : statusLoadFailed ? (
+            <div role="alert">
+              <p style={{ fontSize: Font.sm, fontWeight: 600, color: Colors.errorText, marginBottom: Space.md }}>
+                Não foi possível carregar o status da validação do CRM. Isso não significa que seu CRM esteja pendente.
+              </p>
+              <button
+                type="button"
+                onClick={loadStatus}
+                style={{
+                  backgroundColor: Colors.primary, color: '#fff', border: 'none', borderRadius: Radius.md,
+                  padding: `${Space.sm + 2}px ${Space.lg}px`, fontSize: Font.sm, fontWeight: 700, cursor: 'pointer',
+                }}
+              >
+                Tentar novamente
+              </button>
             </div>
           ) : (
             <>
@@ -391,7 +419,7 @@ export default function CrmValidation() {
         )}
 
         {/* Send section */}
-        {actionState !== 'loading' && showSendSection && (
+        {actionState !== 'loading' && !loadingStatus && !statusLoadFailed && showSendSection && (
           <>
             {/* Primary — PDF upload */}
             <div style={{
@@ -400,6 +428,7 @@ export default function CrmValidation() {
             }}>
               <label
                 htmlFor="crm-pdf-input"
+                className="crm-pdf-label"
                 style={{
                   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
                   width: '100%', boxSizing: 'border-box', backgroundColor: Colors.doctor,
@@ -416,10 +445,7 @@ export default function CrmValidation() {
                 type="file"
                 accept="application/pdf"
                 onChange={handleFileChange}
-                style={{
-                  position: 'absolute', width: 1, height: 1, padding: 0, margin: -1,
-                  overflow: 'hidden', clip: 'rect(0,0,0,0)', whiteSpace: 'nowrap', border: 0,
-                }}
+                className="sr-only"
               />
 
               <p style={{ fontSize: Font.xs + 1, color: Colors.textSecondary, marginTop: Space.md, lineHeight: 1.5 }}>
@@ -479,7 +505,7 @@ export default function CrmValidation() {
                 {/* Divider */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: Space.md }}>
                   <div style={{ flex: 1, height: 1, backgroundColor: Colors.border }} />
-                  <span style={{ fontSize: Font.sm - 1, color: Colors.textSecondary }}>fluxo legado</span>
+                  <span style={{ fontSize: Font.sm - 1, color: Colors.textSecondary }}>ou envie por QR Code</span>
                   <div style={{ flex: 1, height: 1, backgroundColor: Colors.border }} />
                 </div>
 
@@ -515,7 +541,7 @@ export default function CrmValidation() {
 
                 {pasteMode && (
                   <>
-                    <label htmlFor="crm-qr-paste" style={{ display: 'none' }}>Conteúdo do QR Code</label>
+                    <label htmlFor="crm-qr-paste" className="sr-only">Conteúdo do QR Code</label>
                     <textarea
                       id="crm-qr-paste"
                       value={pastePayload}
@@ -548,7 +574,7 @@ export default function CrmValidation() {
         )}
 
         {/* Re-validate button once approved */}
-        {actionState !== 'loading' && !showSendSection && approvalState === 'aprovado' && (
+        {actionState !== 'loading' && !statusLoadFailed && !showSendSection && approvalState === 'aprovado' && (
           <button
             onClick={startRevalidation}
             style={{
@@ -564,18 +590,24 @@ export default function CrmValidation() {
 
       {/* Camera modal */}
       {cameraOpen && (
-        <div style={{
-          position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.85)',
-          display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-          zIndex: 9999, padding: 20,
-        }}>
+        <div
+          ref={modalRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Escanear QR Code da carteirinha CRM"
+          style={{
+            position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.85)',
+            display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+            zIndex: 9999, padding: 20,
+          }}
+        >
           <div style={{
             width: '100%', maxWidth: 400, backgroundColor: Colors.card,
             borderRadius: Radius.xl, overflow: 'hidden',
           }}>
             {/* Modal header */}
             <div style={{
-              display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+              display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center',
               padding: `${Space.lg}px ${Space.xl}px`,
               borderBottom: `1px solid ${Colors.border}`,
             }}>
@@ -589,10 +621,10 @@ export default function CrmValidation() {
                   width: 36, height: 36, borderRadius: 18, border: 'none',
                   backgroundColor: Colors.inputBg, cursor: 'pointer',
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: 18, color: Colors.textPrimary,
+                  color: Colors.textPrimary,
                 }}
               >
-                ✕
+                <Icon name="x-circle" size={18} color={Colors.textPrimary} />
               </button>
             </div>
 

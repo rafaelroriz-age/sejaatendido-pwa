@@ -84,6 +84,34 @@ describe('CrmValidation — upload de PDF da carteira (fluxo principal)', () => 
     expect(saveUserMock).toHaveBeenCalledWith(expect.objectContaining({ crmCartaoValidado: true }));
   });
 
+  it('carteira validada aguardando o admin aparece como em análise, não como aprovada', async () => {
+    validarCrmCarteiraMock.mockResolvedValue({
+      mensagem: 'Carteira CRM validada. Aguardando aprovação do administrador.',
+      crmCartaoValidado: true,
+      crmCartaoOrigem: 'PDF_CARTEIRA',
+      statusAprovacao: 'PENDENTE',
+      crmNumero: '123456',
+      crmUf: 'SP',
+    });
+
+    renderCrmValidation();
+
+    await selectFile(makePdfFile());
+    fireEvent.click(await screen.findByRole('button', { name: /enviar arquivo/i }));
+
+    expect(await screen.findByText('CRM em Análise')).toBeInTheDocument();
+    expect(screen.queryByText('CRM Validado')).not.toBeInTheDocument();
+  });
+
+  it('sem statusAprovacao, carteira validada não é tratada como aprovação', async () => {
+    fetchCrmStatusMock.mockResolvedValue({ crmCartaoValidado: true, crmCartaoOrigem: 'PDF_CARTEIRA' });
+
+    renderCrmValidation();
+
+    expect(await screen.findByText('CRM em Análise')).toBeInTheDocument();
+    expect(screen.queryByText('CRM Validado')).not.toBeInTheDocument();
+  });
+
   it('rejeita no cliente um arquivo que não é PDF, sem chamar o backend', async () => {
     renderCrmValidation();
 

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { forgotPasswordRequest } from '../services/api';
 import { showErrorAlert } from '../utils/errorHandler';
-import Colors, { Font, Space, Radius } from '../theme/colors';
+import Colors, { Font, Space, Radius, Shadows } from '../theme/colors';
 import { Icon } from '../components/Icon';
 
 export default function ForgotPassword() {
@@ -94,7 +94,7 @@ export default function ForgotPassword() {
               width: '100%', backgroundColor: Colors.primary, borderRadius: Radius.md,
               padding: Space.lg, border: 'none', cursor: loading ? 'not-allowed' : 'pointer',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
-              opacity: loading ? 0.6 : 1, boxShadow: '0 6px 12px rgba(255, 51, 102, 0.35)',
+              opacity: loading ? 0.6 : 1, boxShadow: Shadows.primaryGlow,
             }}
           >
             {loading

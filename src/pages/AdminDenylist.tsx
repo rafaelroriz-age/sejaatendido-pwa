@@ -7,12 +7,15 @@ import {
   DenylistEntry,
 } from '../services/api';
 import { handleApiError } from '../utils/errorHandler';
+import { clearAuthSession } from '../storage/localStorage';
+import { confirmDialog } from '../utils/dialog';
 import Colors, { Font, Space, Radius } from '../theme/colors';
 import Card from '../components/Card';
 import EmptyState from '../components/EmptyState';
 import { Icon } from '../components/Icon';
 import { SkeletonCard } from '../components/Skeleton';
 import { DENYLIST_TIPO, DENYLIST_TIPO_LABEL, DenylistTipo } from '../constants/riscoStatus';
+import { applyCpfMask, maskDenylistValor, validateDenylistValor } from '../utils/denylist';
 
 const TIPOS: { value: DenylistTipo; label: string; placeholder: string }[] = [
   { value: DENYLIST_TIPO.CPF, label: DENYLIST_TIPO_LABEL.CPF, placeholder: '000.000.000-00' },
@@ -20,19 +23,6 @@ const TIPOS: { value: DenylistTipo; label: string; placeholder: string }[] = [
   { value: DENYLIST_TIPO.CARTAO_HASH, label: DENYLIST_TIPO_LABEL.CARTAO_HASH, placeholder: 'hash do cartão fornecido pelo backend' },
   { value: DENYLIST_TIPO.DEVICE_ID, label: DENYLIST_TIPO_LABEL.DEVICE_ID, placeholder: 'device id do gateway de pagamento' },
 ];
-
-function validateValor(tipo: DenylistTipo, valor: string): string | null {
-  const trimmed = valor.trim();
-  if (!trimmed) return 'Informe o valor a bloquear.';
-  if (tipo === DENYLIST_TIPO.CPF) {
-    const digits = trimmed.replace(/\D/g, '');
-    if (digits.length !== 11) return 'CPF deve ter 11 dígitos.';
-  }
-  if (tipo === DENYLIST_TIPO.EMAIL) {
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return 'E-mail inválido.';
-  }
-  return null;
-}
 
 function formatDate(iso?: string): string {
   if (!iso) return '—';
@@ -51,6 +41,7 @@ export default function AdminDenylist() {
   const [valor, setValor] = useState('');
   const [motivo, setMotivo] = useState('');
   const [formError, setFormError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [removingId, setRemovingId] = useState<string | null>(null);
 
@@ -60,17 +51,23 @@ export default function AdminDenylist() {
     try {
       setEntries(await fetchDenylist());
     } catch (error) {
+      const httpStatus = (error as { response?: { status?: number } })?.response?.status;
+      if (httpStatus === 401 || httpStatus === 403) {
+        await clearAuthSession();
+        navigate('/login', { replace: true });
+        return;
+      }
       setErrorText(handleApiError(error));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [navigate]);
 
   useEffect(() => { load(); }, [load]);
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
-    const valorError = validateValor(tipo, valor);
+    const valorError = validateDenylistValor(tipo, valor);
     if (valorError) { setFormError(valorError); return; }
     if (!motivo.trim()) { setFormError('Informe o motivo do bloqueio.'); return; }
 
@@ -81,7 +78,15 @@ export default function AdminDenylist() {
       setEntries((prev) => [novaEntrada, ...prev]);
       setValor('');
       setMotivo('');
+      setSuccessMsg(`Bloqueio de "${novaEntrada.valor}" adicionado com sucesso.`);
+      window.setTimeout(() => setSuccessMsg(''), 4000);
     } catch (error) {
+      const httpStatus = (error as { response?: { status?: number } })?.response?.status;
+      if (httpStatus === 401 || httpStatus === 403) {
+        await clearAuthSession();
+        navigate('/login', { replace: true });
+        return;
+      }
       setFormError(handleApiError(error));
     } finally {
       setSubmitting(false);
@@ -89,12 +94,19 @@ export default function AdminDenylist() {
   }
 
   async function handleRemover(entry: DenylistEntry) {
-    if (!window.confirm(`Remover o bloqueio de "${entry.valor}"? O item voltará a ser aceito normalmente.`)) return;
+    const confirmed = await confirmDialog(`Remover o bloqueio de "${entry.valor}"? O item voltará a ser aceito normalmente.`, 'Remover bloqueio');
+    if (!confirmed) return;
     setRemovingId(entry.id);
     try {
       await removerDenylistEntry(entry.id);
       setEntries((prev) => prev.filter((e) => e.id !== entry.id));
     } catch (error) {
+      const httpStatus = (error as { response?: { status?: number } })?.response?.status;
+      if (httpStatus === 401 || httpStatus === 403) {
+        await clearAuthSession();
+        navigate('/login', { replace: true });
+        return;
+      }
       setErrorText(handleApiError(error));
     } finally {
       setRemovingId(null);
@@ -110,8 +122,8 @@ export default function AdminDenylist() {
           background: `linear-gradient(135deg, ${Colors.admin}, #9C7CFF)`,
           padding: '28px 16px 16px',
           borderRadius: '0 0 20px 20px',
-          display: 'flex',
-          justifyContent: 'space-between',
+          display: 'grid',
+          gridTemplateColumns: '1fr auto 1fr',
           alignItems: 'center',
         }}
       >
@@ -123,7 +135,6 @@ export default function AdminDenylist() {
           ← Voltar
         </button>
         <span style={{ color: '#fff', fontSize: Font.lg - 2, fontWeight: 800, letterSpacing: -0.3 }}>Lista de bloqueio</span>
-        <div style={{ width: 60 }} />
       </div>
 
       <div style={{ padding: '20px 16px' }}>
@@ -156,8 +167,9 @@ export default function AdminDenylist() {
               <input
                 id="denylist-valor"
                 type="text"
+                inputMode={tipo === DENYLIST_TIPO.CPF ? 'numeric' : undefined}
                 value={valor}
-                onChange={(e) => { setValor(e.target.value); setFormError(''); }}
+                onChange={(e) => { setValor(tipo === DENYLIST_TIPO.CPF ? applyCpfMask(e.target.value) : e.target.value); setFormError(''); }}
                 placeholder={tipoAtual.placeholder}
                 style={{ width: '100%', padding: '10px 12px', borderRadius: Radius.md, border: `1px solid ${Colors.border}`, fontSize: Font.sm, boxSizing: 'border-box' }}
               />
@@ -179,6 +191,10 @@ export default function AdminDenylist() {
 
             {formError && (
               <div role="alert" style={{ fontSize: Font.xs, color: Colors.error, fontWeight: 600, marginBottom: Space.md }}>{formError}</div>
+            )}
+
+            {successMsg && (
+              <div role="status" style={{ fontSize: Font.xs, color: Colors.success, fontWeight: 600, marginBottom: Space.md }}>{successMsg}</div>
             )}
 
             <button
@@ -209,7 +225,7 @@ export default function AdminDenylist() {
             <Card key={entry.id} style={{ marginBottom: Space.md }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                 <div style={{ flex: 1 }}>
-                  <span style={{ fontSize: Font.xs, fontWeight: 700, color: Colors.admin, textTransform: 'uppercase' }}>{DENYLIST_TIPO_LABEL[entry.tipo]}</span>
+                  <span style={{ fontSize: Font.xs, fontWeight: 700, color: Colors.admin, textTransform: 'uppercase' }}>{DENYLIST_TIPO_LABEL[entry.tipo] ?? entry.tipo}</span>
                   <div style={{ fontSize: Font.sm, fontWeight: 700, color: Colors.textPrimary, marginTop: 2 }}>{entry.valor}</div>
                   {entry.motivo && <div style={{ fontSize: Font.xs, color: Colors.textSecondary, marginTop: 2 }}>{entry.motivo}</div>}
                   <div style={{ fontSize: Font.xs, color: Colors.textMuted, marginTop: 4 }}>
@@ -220,10 +236,10 @@ export default function AdminDenylist() {
                   type="button"
                   onClick={() => handleRemover(entry)}
                   disabled={removingId === entry.id}
-                  aria-label={`Remover bloqueio de ${entry.valor}`}
-                  style={{ backgroundColor: Colors.errorLight, border: 'none', borderRadius: Radius.sm, padding: '8px 10px', cursor: removingId === entry.id ? 'not-allowed' : 'pointer', opacity: removingId === entry.id ? 0.6 : 1, display: 'flex', alignItems: 'center', gap: 6 }}
+                  aria-label={`Remover ${DENYLIST_TIPO_LABEL[entry.tipo] ?? entry.tipo} ${maskDenylistValor(entry.tipo, entry.valor)}`}
+                  style={{ backgroundColor: Colors.errorLight, border: 'none', borderRadius: Radius.sm, padding: '10px 12px', minWidth: 44, minHeight: 44, boxSizing: 'border-box', cursor: removingId === entry.id ? 'not-allowed' : 'pointer', opacity: removingId === entry.id ? 0.6 : 1, display: 'flex', alignItems: 'center', gap: 6 }}
                 >
-                  <Icon name="x-circle" size={14} color={Colors.error} />
+                  <Icon name="x-circle" size={16} color={Colors.error} />
                   <span style={{ fontSize: Font.xs, fontWeight: 700, color: Colors.error }}>Remover</span>
                 </button>
               </div>

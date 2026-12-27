@@ -39,6 +39,11 @@ jobs:
         run: |
           if [ -z "$RESOLVED_API_URL" ]; then
             echo "::warning::Secret VITE_API_URL (ou NEXT_PUBLIC_API_URL) nao configurado em Settings > Secrets and variables > Actions. O build vai usar o fallback hardcoded em src/config/api.ts, que hoje aponta para o backend correto, mas isso e fragil: configure o secret explicitamente para producao."
+          elif [ "${RESOLVED_API_URL#https://}" = "$RESOLVED_API_URL" ]; then
+            # src/config/api.ts (SA101) lança erro na carga do app se a API não for https em produção:
+            # barrar aqui evita publicar um build que abriria em tela branca.
+            echo "::error::VITE_API_URL precisa começar com https:// em produção."
+            exit 1
           else
             echo "Preflight OK: VITE_API_URL resolvido a partir dos secrets."
           fi
@@ -49,6 +54,9 @@ jobs:
           NEXT_PUBLIC_API_URL: ${{ secrets.NEXT_PUBLIC_API_URL || secrets.VITE_API_URL }}
           NEXT_PUBLIC_FRONTEND_URL: ${{ secrets.NEXT_PUBLIC_FRONTEND_URL }}
           VITE_API_URL: ${{ secrets.NEXT_PUBLIC_API_URL || secrets.VITE_API_URL }}
+          # O Vite só expõe VITE_* ao bundle; sem esta linha FRONTEND_URL fica vazia
+          # em produção e a telemetria/404 perde o host esperado (config/api.ts).
+          VITE_FRONTEND_URL: ${{ secrets.NEXT_PUBLIC_FRONTEND_URL || secrets.VITE_FRONTEND_URL }}
           VITE_VAPID_PUBLIC_KEY: ${{ secrets.VITE_VAPID_PUBLIC_KEY }}
           VITE_ASAAS_TOKENIZATION_KEY: ${{ secrets.VITE_ASAAS_TOKENIZATION_KEY }}
           VITE_ASAAS_ENV: production

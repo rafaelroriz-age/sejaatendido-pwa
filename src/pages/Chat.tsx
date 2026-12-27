@@ -10,14 +10,19 @@ import {
   ChatSummary,
   ChatMessage,
 } from '../services/api';
-import { showErrorAlert } from '../utils/errorHandler';
+import { handleApiError, showErrorAlert } from '../utils/errorHandler';
+import { openExternal } from '../utils/safeUrl';
+import { registrarPresencaSemFalhar } from '../components/ConsultaConexao';
+import { getConsultaEstado, isMeetLinkValido } from '../utils/consultaState';
 import { formatConsultaTime } from '../utils/datetime';
 import { criarLinkWhatsApp } from '../utils/whatsapp';
-import Colors from '../theme/colors';
+import Colors, { Font } from '../theme/colors';
 import { Icon } from '../components/Icon';
+import { useVoltar } from '../hooks/useVoltar';
 
 export default function Chat() {
   const navigate = useNavigate();
+  const voltar = useVoltar();
   const location = useLocation();
   const [userId, setUserId] = useState<string | null>(null);
   const [userTipo, setUserTipo] = useState<User['tipo'] | null>(null);
@@ -26,9 +31,18 @@ export default function Chat() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [telefonesPorConsultaId, setTelefonesPorConsultaId] = useState<Record<string, string>>({});
   const [meetLinksPorConsultaId, setMeetLinksPorConsultaId] = useState<Record<string, string>>({});
+  const [statusPorConsultaId, setStatusPorConsultaId] = useState<Record<string, string>>({});
+  // id de USUÁRIO da outra parte por consulta: o backend exige `destinatarioId` no envio
+  // (`POST /api/chats/:chatId/mensagens`) e a lista de chats não traz `outraParte` (SA121, C1).
+  const [destinatariosPorConsultaId, setDestinatariosPorConsultaId] = useState<Record<string, string>>({});
   const [newMessage, setNewMessage] = useState('');
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  // Chats cuja consulta foi CANCELADA/RECUSADA: o backend responde 409 ao enviar (leitura continua liberada).
+  const [chatsEncerrados, setChatsEncerrados] = useState<Record<string, boolean>>({});
+  // Erro ao carregar mensagens: visível (role="alert") com "Tentar novamente".
+  // O polling continua rodando; a próxima leitura bem-sucedida limpa o aviso.
+  const [messagesError, setMessagesError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -58,13 +72,20 @@ export default function Chat() {
           const consultas = await fetchConsultasMedico();
           const telefonesMap: Record<string, string> = {};
           const meetLinksMap: Record<string, string> = {};
+          const statusMap: Record<string, string> = {};
+          const destinatariosMap: Record<string, string> = {};
           consultas.forEach((c) => {
             const telefone = c.paciente?.telefone ?? c.paciente?.usuario?.telefone;
             if (c.id && telefone) telefonesMap[c.id] = telefone;
             if (c.id && c.meetLink) meetLinksMap[c.id] = c.meetLink;
+            if (c.id && c.status) statusMap[c.id] = c.status;
+            const destinatario = c.paciente?.usuario?.id ?? c.paciente?.usuarioId;
+            if (c.id && destinatario) destinatariosMap[c.id] = destinatario;
           });
           setTelefonesPorConsultaId(telefonesMap);
           setMeetLinksPorConsultaId(meetLinksMap);
+          setStatusPorConsultaId(statusMap);
+          setDestinatariosPorConsultaId(destinatariosMap);
           return;
         }
 
@@ -72,13 +93,20 @@ export default function Chat() {
           const consultas = await fetchMinhasConsultas();
           const telefonesMap: Record<string, string> = {};
           const meetLinksMap: Record<string, string> = {};
+          const statusMap: Record<string, string> = {};
+          const destinatariosMap: Record<string, string> = {};
           consultas.forEach((c) => {
             const telefone = c.medico?.usuario?.telefone;
             if (c.id && telefone) telefonesMap[c.id] = telefone;
             if (c.id && c.meetLink) meetLinksMap[c.id] = c.meetLink;
+            if (c.id && c.status) statusMap[c.id] = c.status;
+            const destinatario = c.medico?.usuarioId || c.medico?.usuario?.id;
+            if (c.id && destinatario) destinatariosMap[c.id] = destinatario;
           });
           setTelefonesPorConsultaId(telefonesMap);
           setMeetLinksPorConsultaId(meetLinksMap);
+          setStatusPorConsultaId(statusMap);
+          setDestinatariosPorConsultaId(destinatariosMap);
         }
       } catch {
         // O fallback principal e o telefone vindo no payload de chat.
@@ -102,33 +130,56 @@ export default function Chat() {
     try {
       const msgs = await fetchMensagensChat(chatId);
       setMessages(msgs);
+      setMessagesError(null);
       setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 50);
-    } catch { /* silent */ }
+    } catch (e) {
+      setMessagesError(handleApiError(e));
+    }
   }, []);
 
   useEffect(() => {
     if (pollRef.current) clearInterval(pollRef.current);
+    setMessagesError(null);
     if (!activeChat) return;
     loadMessages(activeChat.chatId);
-    pollRef.current = setInterval(() => loadMessages(activeChat.chatId), 5000);
+    pollRef.current = setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      loadMessages(activeChat.chatId);
+    }, 5000);
     return () => { if (pollRef.current) clearInterval(pollRef.current); };
   }, [activeChat, loadMessages]);
 
   async function handleSend() {
     if (!newMessage.trim() || !activeChat || sending) return;
     const texto = newMessage.trim();
+    const destinatarioId = getDestinatarioId(activeChat);
+    if (!destinatarioId) {
+      showErrorAlert(
+        new Error('Não foi possível identificar o destinatário desta conversa. Volte e abra a conversa de novo.'),
+        'Erro ao enviar mensagem',
+      );
+      return;
+    }
     setNewMessage('');
     setSending(true);
     try {
-      const msg = await enviarMensagem(activeChat.chatId, texto);
+      const msg = await enviarMensagem(activeChat.chatId, texto, destinatarioId);
       setMessages(prev => [...prev, msg]);
       setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 50);
     } catch (e) {
+      if ((e as { response?: { status?: number } })?.response?.status === 409) {
+        setChatsEncerrados(prev => ({ ...prev, [activeChat.chatId]: true }));
+      } else {
+        setNewMessage(texto);
+      }
       showErrorAlert(e, 'Erro ao enviar mensagem');
-      setNewMessage(texto);
     } finally {
       setSending(false);
     }
+  }
+
+  function getDestinatarioId(chat: ChatSummary): string | undefined {
+    return chat.outraParte?.id || destinatariosPorConsultaId[chat.consultaId] || undefined;
   }
 
   function getTelefoneOutraParte(chat: ChatSummary): string | undefined {
@@ -143,40 +194,42 @@ export default function Chat() {
 
   function getPrimaryMeetingLink(chat: ChatSummary | null, msgs: ChatMessage[]): string | undefined {
     if (!chat) return undefined;
+    // Mesma regra do CTA "Entrar na consulta": status que exige link (ACEITA/EM_ANDAMENTO) e link https válido.
+    if (!getConsultaEstado(statusPorConsultaId[chat.consultaId]).exigeLink) return undefined;
     for (const msg of msgs) {
-      const links = extractMeetingLinks(msg.texto);
-      if (links.length > 0) return links[0];
+      const link = extractMeetingLinks(msg.texto).find(isMeetLinkValido);
+      if (link) return link;
     }
-    return meetLinksPorConsultaId[chat.consultaId];
+    const doConsulta = meetLinksPorConsultaId[chat.consultaId];
+    return isMeetLinkValido(doConsulta) ? doConsulta.trim() : undefined;
   }
 
   function handleAbrirWhatsApp(chat: ChatSummary) {
     const telefone = getTelefoneOutraParte(chat);
     const nome = chat.outraParte?.nome || 'profissional';
     const link = criarLinkWhatsApp(telefone ?? '', {
-      message: `Ola, ${nome}. Estou te chamando pelo chat da consulta no Seja Atendido.`,
+      message: `Olá, ${nome}. Estou te chamando pelo chat da consulta no Seja Atendido.`,
     });
 
     if (!link) {
-      showErrorAlert(new Error('Telefone da outra parte indisponivel ou invalido.'), 'WhatsApp indisponivel');
+      showErrorAlert(new Error('Telefone da outra parte indisponível ou inválido.'), 'WhatsApp indisponível');
       return;
     }
 
-    window.open(link, '_blank', 'noopener,noreferrer');
+    openExternal(link);
   }
 
   if (!activeChat) {
     return (
       <div style={{ minHeight: '100vh', backgroundColor: Colors.bg }}>
         <div style={{ backgroundColor: Colors.primary, padding: '28px 16px 16px', borderRadius: '0 0 20px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <button onClick={() => navigate(-1)} style={{ color: '#fff', fontSize: 15, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}>← Voltar</button>
+          <button onClick={voltar} style={{ justifySelf: 'start', color: '#fff', fontSize: 15, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}>← Voltar</button>
           <span style={{ color: '#fff', fontSize: 18, fontWeight: 800 }}>Mensagens</span>
-          <div style={{ width: 60 }} />
         </div>
         <div style={{ padding: 16 }}>
           {loading && (
             <div style={{ display: 'flex', justifyContent: 'center', padding: 40 }}>
-              <div className="spinner" />
+              <div className="spinner spinner--primary" />
             </div>
           )}
           {!loading && chats.length === 0 && (
@@ -187,9 +240,10 @@ export default function Chat() {
             </div>
           )}
           {chats.map(c => (
-            <div key={c.chatId} onClick={() => setActiveChat(c)} style={{
+            <button key={c.chatId} type="button" onClick={() => setActiveChat(c)} style={{
               display: 'flex', alignItems: 'center', backgroundColor: Colors.card, borderRadius: 16,
               padding: 14, marginBottom: 10, cursor: 'pointer', boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
+              width: '100%', border: 'none', textAlign: 'left', fontFamily: 'inherit',
             }}>
               <div style={{ width: 50, height: 50, borderRadius: 25, backgroundColor: Colors.primary, display: 'flex', alignItems: 'center', justifyContent: 'center', marginRight: 14, flexShrink: 0 }}>
                 <span style={{ color: '#fff', fontSize: 20, fontWeight: 800 }}>
@@ -216,7 +270,7 @@ export default function Chat() {
                   )}
                 </div>
               </div>
-            </div>
+            </button>
           ))}
         </div>
       </div>
@@ -233,7 +287,11 @@ export default function Chat() {
         <div style={{ display: 'flex', gap: 8 }}>
           {primaryMeetLink && (
             <button
-              onClick={() => window.open(primaryMeetLink, '_blank', 'noopener,noreferrer')}
+              onClick={() => {
+                // ADR-0009: entrar pela conversa também registra a presença.
+                if (activeChat.consultaId) registrarPresencaSemFalhar(activeChat.consultaId);
+                openExternal(primaryMeetLink);
+              }}
               style={{
                 color: '#fff',
                 fontSize: 12,
@@ -292,7 +350,7 @@ export default function Chat() {
               ),
             }}>
               <div style={{ fontSize: 15, lineHeight: '21px', color: isMine ? '#fff' : Colors.textPrimary }}>{m.texto}</div>
-              <div style={{ fontSize: 11, marginTop: 4, textAlign: 'right', color: isMine ? 'rgba(255,255,255,0.7)' : Colors.textMuted }}>
+              <div style={{ fontSize: Font.xs, marginTop: 4, textAlign: 'right', color: isMine ? 'rgba(255,255,255,0.7)' : Colors.textMuted }}>
                 {formatConsultaTime(m.criadoEm)}
               </div>
             </div>
@@ -301,6 +359,26 @@ export default function Chat() {
         <div ref={messagesEndRef} />
       </div>
 
+      {messagesError && (
+        <div role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 16px', backgroundColor: Colors.errorLight, borderTop: `1px solid ${Colors.error}`, flexShrink: 0 }}>
+          <span style={{ fontSize: 13, color: Colors.errorText, fontWeight: 600 }}>
+            Não foi possível carregar as mensagens. {messagesError}
+          </span>
+          <button
+            type="button"
+            onClick={() => loadMessages(activeChat.chatId)}
+            style={{ color: Colors.primary, fontSize: 13, fontWeight: 700, background: 'none', border: 'none', cursor: 'pointer', whiteSpace: 'nowrap' }}
+          >
+            Tentar novamente
+          </button>
+        </div>
+      )}
+
+      {chatsEncerrados[activeChat.chatId] ? (
+      <div role="status" style={{ padding: '16px 16px 28px', backgroundColor: Colors.card, borderTop: `1px solid ${Colors.borderLight}`, color: Colors.textSecondary, fontSize: 14, textAlign: 'center', flexShrink: 0 }}>
+        Esta consulta foi encerrada; não é possível enviar novas mensagens.
+      </div>
+      ) : (
       <div style={{ display: 'flex', alignItems: 'center', padding: '12px 12px 28px', backgroundColor: Colors.card, borderTop: `1px solid ${Colors.borderLight}`, flexShrink: 0 }}>
         <input
           value={newMessage}
@@ -308,14 +386,17 @@ export default function Chat() {
           onKeyDown={e => e.key === 'Enter' && !e.shiftKey && handleSend()}
           placeholder="Digite sua mensagem..."
           disabled={sending}
+          aria-label="Mensagem"
           style={{ flex: 1, backgroundColor: Colors.inputBg, borderRadius: 24, padding: '12px 18px', fontSize: 15, color: Colors.textPrimary, border: 'none', outline: 'none', marginRight: 10 }}
         />
         <button
           onClick={handleSend}
           disabled={sending}
+          aria-label="Enviar mensagem"
           style={{ width: 46, height: 46, borderRadius: 23, backgroundColor: Colors.primary, border: 'none', color: '#fff', fontSize: 20, cursor: sending ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: sending ? 0.6 : 1 }}
-        >›</button>
+        ><Icon name="send" size={18} color="#fff" /></button>
       </div>
+      )}
     </div>
   );
 }

@@ -92,6 +92,26 @@ export async function getAuthSession(): Promise<{ token: string | null; user: Us
   return { token, user };
 }
 
+// Versões anteriores do service worker guardavam respostas autenticadas da API
+// (consultas, pagamentos) em Cache Storage. No logout nada disso pode sobrar no aparelho.
+const LEGACY_API_CACHE = 'api-cache';
+
+// Dados locais ligados ao usuário que não podem passar para quem entrar depois no
+// mesmo navegador (aparelho compartilhado): preferências de notificação (com o
+// WhatsApp) e telemetria local com ids de consulta. Revisão pré-lançamento, R1.
+const USER_SCOPED_LOCAL_KEYS = ['@notificationPreferences', '@frontendTelemetryEvents', '@last404Telemetry'];
+
 export async function clearAuthSession(): Promise<void> {
   await clearAll();
+  for (const key of USER_SCOPED_LOCAL_KEYS) localStorage.removeItem(key);
+  try {
+    sessionStorage.removeItem('sejaatendido:lastConsultaId');
+  } catch {
+    // sessionStorage indisponível (modo privado/bloqueado): nada a limpar.
+  }
+  try {
+    if (typeof caches !== 'undefined') await caches.delete(LEGACY_API_CACHE);
+  } catch {
+    // Cache Storage indisponível: nada a limpar.
+  }
 }

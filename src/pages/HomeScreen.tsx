@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getUser, clearAuthSession, User } from '../storage/localStorage';
+import { getUser, User } from '../storage/localStorage';
+import { performLogout } from '../utils/logout';
 import Colors from '../theme/colors';
 import { Icon } from '../components/Icon';
 
@@ -11,7 +12,7 @@ export default function HomeScreen() {
   useEffect(() => { getUser().then(setUser); }, []);
 
   async function handleLogout() {
-    await clearAuthSession();
+    await performLogout();
     navigate('/login', { replace: true });
   }
 
@@ -29,21 +30,23 @@ export default function HomeScreen() {
           Selecione uma opção para continuar
         </p>
 
-        <div onClick={() => navigate('/dashboard')} style={{
+        <button type="button" onClick={() => navigate('/dashboard')} style={{
           backgroundColor: Colors.card, borderRadius: 18, padding: 20, display: 'flex', alignItems: 'center',
           marginBottom: 12, cursor: 'pointer', boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
+          border: 'none', width: '100%', textAlign: 'left', fontFamily: 'inherit',
         }}>
           <span style={{ marginRight: 16, display: 'flex' }}><Icon name="clipboard-list" size={28} color={Colors.primary} /></span>
           <span style={{ fontSize: 17, fontWeight: 700, color: Colors.textPrimary }}>Minhas Consultas</span>
-        </div>
+        </button>
 
-        <div onClick={() => navigate('/profile')} style={{
+        <button type="button" onClick={() => navigate('/profile')} style={{
           backgroundColor: Colors.card, borderRadius: 18, padding: 20, display: 'flex', alignItems: 'center',
           marginBottom: 12, cursor: 'pointer', boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
+          border: 'none', width: '100%', textAlign: 'left', fontFamily: 'inherit',
         }}>
           <span style={{ marginRight: 16, display: 'flex' }}><Icon name="user" size={28} color={Colors.primary} /></span>
           <span style={{ fontSize: 17, fontWeight: 700, color: Colors.textPrimary }}>Meu Perfil</span>
-        </div>
+        </button>
 
         <button onClick={handleLogout} style={{
           marginTop: 24, backgroundColor: Colors.card, borderRadius: 14, padding: 16,

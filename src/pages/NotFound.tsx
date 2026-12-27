@@ -8,7 +8,9 @@ export default function NotFound() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const route = location.pathname + location.search + location.hash;
+  // Só o pathname vai para telemetria e localStorage: query e hash podem conter tokens (ex.: ?token= de e-mail).
+  const route = location.pathname;
+  const rotaExibida = location.pathname + location.search + location.hash;
   const host = typeof window !== 'undefined' ? window.location.host : '';
   let expectedHost: string | undefined;
   if (FRONTEND_URL) {
@@ -28,7 +30,9 @@ export default function NotFound() {
       occurredAt: new Date().toISOString(),
     };
 
-    console.error('[404] Rota não encontrada', payload);
+    if (import.meta.env.DEV) {
+      console.error('[404] Rota não encontrada', payload);
+    }
     try {
       window.localStorage.setItem('@last404Telemetry', JSON.stringify(payload));
     } catch {
@@ -50,7 +54,7 @@ export default function NotFound() {
 
         <div style={{ marginTop: Space.lg, backgroundColor: Colors.inputBg, borderRadius: Radius.md, border: `1px solid ${Colors.border}`, padding: Space.md }}>
           <div style={{ fontSize: Font.sm, color: Colors.textSecondary }}>Rota solicitada:</div>
-          <div style={{ marginTop: 4, fontWeight: 700, color: Colors.textPrimary, wordBreak: 'break-all' }}>{route}</div>
+          <div style={{ marginTop: 4, fontWeight: 700, color: Colors.textPrimary, wordBreak: 'break-all' }}>{rotaExibida}</div>
           <div style={{ marginTop: 10, fontSize: Font.sm, color: Colors.textSecondary }}>Host atual:</div>
           <div style={{ marginTop: 4, fontWeight: 700, color: Colors.textPrimary, wordBreak: 'break-all' }}>{host || 'indisponível'}</div>
           {expectedHost && (

@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { resetPasswordRequest } from '../services/api';
 import { showErrorAlert } from '../utils/errorHandler';
+import { validatePassword } from '../utils/password';
 import Colors from '../theme/colors';
 import { Icon } from '../components/Icon';
 
@@ -14,27 +15,29 @@ export default function ResetPassword() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!token) navigate('/esqueci-senha', { replace: true });
   }, [token, navigate]);
 
+  useEffect(() => () => {
+    if (timeoutRef.current) clearTimeout(timeoutRef.current);
+  }, []);
+
   async function handleReset() {
     setErrorMsg('');
     if (!senha || !confirmarSenha) { setErrorMsg('Preencha ambos os campos.'); return; }
     if (senha !== confirmarSenha) { setErrorMsg('As senhas não coincidem.'); return; }
-    if (senha.length < 8) { setErrorMsg('A senha deve ter pelo menos 8 caracteres.'); return; }
-    if (!/[A-Z]/.test(senha)) { setErrorMsg('A senha deve conter pelo menos uma letra maiúscula.'); return; }
-    if (!/[a-z]/.test(senha)) { setErrorMsg('A senha deve conter pelo menos uma letra minúscula.'); return; }
-    if (!/[0-9]/.test(senha)) { setErrorMsg('A senha deve conter pelo menos um número.'); return; }
-    if (!/[^A-Za-z0-9]/.test(senha)) { setErrorMsg('A senha deve conter pelo menos um caractere especial.'); return; }
+    const pwdError = validatePassword(senha);
+    if (pwdError) { setErrorMsg(`${pwdError}.`); return; }
     if (!token) { setErrorMsg('Token de recuperação não encontrado. Use o link enviado por email.'); return; }
 
     setLoading(true);
     try {
       await resetPasswordRequest(token, senha);
       setSuccessMsg('Senha redefinida com sucesso!');
-      setTimeout(() => navigate('/login', { replace: true }), 1500);
+      timeoutRef.current = setTimeout(() => navigate('/login', { replace: true }), 1500);
     } catch (error) { showErrorAlert(error, 'Erro ao redefinir senha'); }
     finally { setLoading(false); }
   }
@@ -50,13 +53,13 @@ export default function ResetPassword() {
         <p style={{ fontSize: 15, color: Colors.textSecondary, marginBottom: 28 }}>Crie uma nova senha para sua conta</p>
 
         <div style={{ textAlign: 'left', marginBottom: 16 }}>
-          <label style={{ fontSize: 13, fontWeight: 700, color: Colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, display: 'block', marginBottom: 8 }}>Nova Senha</label>
-          <input type="password" value={senha} onChange={e => setSenha(e.target.value)} placeholder="Mín. 8 chars, maiúsc., minúsc., número e especial" style={inputStyle} />
+          <label htmlFor="nova-senha" style={{ fontSize: 13, fontWeight: 700, color: Colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, display: 'block', marginBottom: 8 }}>Nova Senha</label>
+          <input id="nova-senha" type="password" value={senha} onChange={e => setSenha(e.target.value)} placeholder="Mín. 8 chars, maiúsc., minúsc., número e especial" style={inputStyle} />
         </div>
 
         <div style={{ textAlign: 'left', marginBottom: 16 }}>
-          <label style={{ fontSize: 13, fontWeight: 700, color: Colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, display: 'block', marginBottom: 8 }}>Confirmar Senha</label>
-          <input type="password" value={confirmarSenha} onChange={e => setConfirmarSenha(e.target.value)} placeholder="Repita a senha" style={inputStyle} />
+          <label htmlFor="confirmar-senha" style={{ fontSize: 13, fontWeight: 700, color: Colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, display: 'block', marginBottom: 8 }}>Confirmar Senha</label>
+          <input id="confirmar-senha" type="password" value={confirmarSenha} onChange={e => setConfirmarSenha(e.target.value)} placeholder="Repita a senha" style={inputStyle} />
         </div>
 
         {errorMsg && (

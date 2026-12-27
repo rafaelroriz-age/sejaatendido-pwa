@@ -1,19 +1,26 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { formatStatusLabel } from '../utils/labels';
 import {
   criarPagamento,
   syncPagamento,
   pagarComCartaoToken,
   fetchCartoesSalvos,
   removerCartaoSalvo,
+  fetchMinhasConsultas,
   type CartaoSalvo,
   type PagamentoCartaoResponse,
   type PagamentoCartaoResultado,
 } from '../services/api';
 import { getUser } from '../storage/localStorage';
+import { formatBRL } from '../utils/format';
+import { formatPixValidade, installmentLabel } from '../utils/installments';
+import { safeExternalUrl } from '../utils/safeUrl';
 import Colors, { Radius } from '../theme/colors';
 import CreditCardForm, { type CreditCardTokenResult } from '../components/CreditCardForm';
 import Icon, { type IconName } from '../components/Icon';
+import { useVoltar } from '../hooks/useVoltar';
+import { isFeatureEnabled } from '../config/featureFlags';
 
 type PaymentMethod = 'pix' | 'cartao';
 
@@ -24,6 +31,14 @@ const PAYMENT_METHOD_OPTIONS: Array<{ id: PaymentMethod; ariaLabel: string; labe
   { id: 'pix', ariaLabel: 'PIX', label: 'Pix', description: 'Aprovação em segundos, sem taxa extra', icon: 'qr-code' },
   { id: 'cartao', ariaLabel: 'Cartão', label: 'Cartão de crédito', description: 'Cartão salvo ou novo, em até 12x', icon: 'credit-card' },
 ];
+
+// Lançamento só com PIX: o cartão fica fora da escolha enquanto VITE_FF_CARTAO não
+// for 'true'. Uma cobrança de cartão já pendente continua sendo acompanhada.
+function opcoesDePagamento() {
+  return isFeatureEnabled('pagamentoCartao')
+    ? PAYMENT_METHOD_OPTIONS
+    : PAYMENT_METHOD_OPTIONS.filter(opt => opt.id !== 'cartao');
+}
 
 type PixData = {
   qrCode?: string;
@@ -41,6 +56,7 @@ type PaymentResponse = {
     id?: string;
     status?: PaymentStatus;
     valor?: number;
+    metodo?: string;
   };
   pix?: PixData;
   /** Campos ja normalizados por services/api.ts, independentes do gateway atual (Asaas). */
@@ -104,8 +120,42 @@ function isCpfObrigatorioError(error: unknown): boolean {
   return msg.includes('cpf');
 }
 
+// Sem resposta do servidor (timeout, rede) ou erro de gateway (502/503/504, típico do
+// Render acordando): o backend pode ter seguido e cobrado. Nesses casos a tela não
+// libera outra tentativa antes de reconciliar com syncPagamento. Revisão pré-lançamento, B1.
+function isSemRespostaError(error: unknown): boolean {
+  const anyErr = error as any;
+  if (!anyErr?.response) return true;
+  // B1.3: outra tentativa para a mesma consulta já está em andamento no servidor (clique
+  // duplo, duas abas) ou a cobrança anterior não pôde ser cancelada. Pode ter cobrado: reconcilia.
+  if (isCobrancaEmAndamentoError(error)) return true;
+  const status = anyErr.response.status;
+  return status === 502 || status === 503 || status === 504;
+}
+
+function isSemPagamentoError(error: unknown): boolean {
+  // Contrato: GET /v1/pagamentos/sync/:consultaId responde 404 quando não há pagamento
+  // para a consulta (docs/plans/2026-11-30-contrato-pwa-backend.md).
+  return (error as any)?.response?.status === 404;
+}
+
+function hasPixFields(data: { pix?: PixData } | null | undefined): boolean {
+  return Boolean(data?.pix?.qrCode || data?.pix?.qrCodeBase64 || data?.pix?.ticketUrl);
+}
+
+function isCobrancaEmAndamentoError(error: unknown): boolean {
+  const anyErr = error as any;
+  return anyErr?.response?.status === 409 && anyErr?.response?.data?.codigo === 'COBRANCA_EM_ANDAMENTO';
+}
+
+// Estorno, contestação ou recusa por risco: o backend não gera outra cobrança (RN-061).
+function isPagamentoBloqueadoError(error: unknown): boolean {
+  const anyErr = error as any;
+  return anyErr?.response?.status === 409 && anyErr?.response?.data?.codigo === 'PAGAMENTO_BLOQUEADO';
+}
+
 function isConsultaJaPagaError(error: unknown): boolean {
-  return (error as any)?.response?.status === 409;
+  return (error as any)?.response?.status === 409 && !isCobrancaEmAndamentoError(error) && !isPagamentoBloqueadoError(error);
 }
 
 // 403 tambem e usado pelo backend para "consulta ainda nao concluida" (ver
@@ -117,7 +167,7 @@ function isAcessoNegadoError(error: unknown): boolean {
   return !isConsultaNaoConcluidaError(error);
 }
 
-type BlockedReason = 'consulta_nao_concluida' | 'cpf_obrigatorio' | 'consulta_ja_paga' | 'acesso_negado';
+type BlockedReason = 'consulta_nao_concluida' | 'cpf_obrigatorio' | 'consulta_ja_paga' | 'acesso_negado' | 'pagamento_bloqueado';
 
 // Classifica os erros conhecidos do fluxo de pagamento (ver tabela de casos de
 // erro do checklist de validacao) em um blockedReason + mensagem amigavel, sem
@@ -127,6 +177,12 @@ function classifyPaymentError(error: unknown, fallback: string): { blockedReason
     return {
       blockedReason: 'cpf_obrigatorio',
       message: 'Para pagar, complete seu cadastro com CPF.',
+    };
+  }
+  if (isPagamentoBloqueadoError(error)) {
+    return {
+      blockedReason: 'pagamento_bloqueado',
+      message: 'Não é possível gerar outra cobrança para esta consulta. Fale com o suporte pela Ajuda.',
     };
   }
   if (isConsultaJaPagaError(error)) {
@@ -149,6 +205,7 @@ function classifyPaymentError(error: unknown, fallback: string): { blockedReason
 
 export default function Payment() {
   const navigate = useNavigate();
+  const voltar = useVoltar();
   const location = useLocation();
 
   const state = (location.state as { consultaId?: string; valor?: number } | null) || null;
@@ -164,6 +221,38 @@ export default function Payment() {
 
   const consultaId = state?.consultaId ?? consultaIdFromQuery ?? persistedConsultaId;
 
+  // Valor exibido (centavos inteiros). Vem do `location.state` quando a tela e
+  // aberta pelo Dashboard; no "Tentar Novamente" e no reload de
+  // `/payment?consultaId=` nao ha state, entao buscamos o valor na lista de
+  // consultas do paciente (mesmo campo `valor` que o Dashboard repassa). E so
+  // exibicao: o valor cobrado e sempre decidido pelo backend. Em falha ou valor
+  // ausente, mantem o comportamento anterior (sem card "Valor", parcelas "Nx").
+  const stateValor = typeof state?.valor === 'number' ? state.valor : undefined;
+  const [fetchedValor, setFetchedValor] = useState<number | undefined>(undefined);
+  const [loadingValor, setLoadingValor] = useState(false);
+  const valorCentavos = stateValor ?? fetchedValor;
+
+  useEffect(() => {
+    if (stateValor !== undefined || !consultaIdFromQuery) return;
+    let cancelled = false;
+    setLoadingValor(true);
+    (async () => {
+      try {
+        const consultas = await fetchMinhasConsultas();
+        const consulta = consultas.find(c => c.id === consultaIdFromQuery);
+        const valor = consulta?.valor;
+        if (!cancelled && typeof valor === 'number' && Number.isInteger(valor) && valor >= 0) {
+          setFetchedValor(valor);
+        }
+      } catch {
+        // Silencioso: o valor e so exibicao e nao pode travar o pagamento.
+      } finally {
+        if (!cancelled) setLoadingValor(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [stateValor, consultaIdFromQuery]);
+
   const [method, setMethod] = useState<PaymentMethod>('pix');
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState<PaymentStatus>('AGUARDANDO');
@@ -176,11 +265,11 @@ export default function Payment() {
   // uma verificacao manual, para nao criar uma cobranca/QR duplicado.
   const [pixExpired, setPixExpired] = useState(false);
   const [pollTimedOut, setPollTimedOut] = useState(false);
+  // Existe um PIX em aberto, mas o servidor não devolveu o código dele.
+  const [pixSemCodigo, setPixSemCodigo] = useState(false);
   const [checkingExisting, setCheckingExisting] = useState(false);
   const [manualChecking, setManualChecking] = useState(false);
-  const [blockedReason, setBlockedReason] = useState<
-    'consulta_nao_concluida' | 'cpf_obrigatorio' | 'consulta_ja_paga' | 'acesso_negado' | null
-  >(null);
+  const [blockedReason, setBlockedReason] = useState<BlockedReason | null>(null);
   // Paciente sem CPF cadastrado: bloqueia o botao de pagar proativamente, antes
   // de tentar criar o pagamento e receber o 422 do backend.
   const [patientCpfMissing, setPatientCpfMissing] = useState(false);
@@ -195,6 +284,15 @@ export default function Payment() {
   const [cardSubmitting, setCardSubmitting] = useState(false);
   const [cardResult, setCardResult] = useState<PagamentoCartaoResultado | null>(null);
   const [removingCartaoId, setRemovingCartaoId] = useState<string | null>(null);
+  // Cobrança de cartão sem resultado definitivo (B1/R2): 'verificando' = conferindo no
+  // servidor depois de um timeout; 'em_analise' = pagamento pendente, acompanhado pelo
+  // polling; 'sem_confirmacao' = o servidor não respondeu nem ao sync. Em qualquer um
+  // deles, novas tentativas (outro cartão ou PIX) ficam bloqueadas.
+  const [cardPending, setCardPending] = useState<'verificando' | 'em_analise' | 'sem_confirmacao' | null>(null);
+  const cardPendingRef = useRef(cardPending);
+  cardPendingRef.current = cardPending;
+  // R3: PIX pendente gerado e paciente escolheu "Cartão": pede confirmação antes de trocar.
+  const [confirmTrocaParaCartao, setConfirmTrocaParaCartao] = useState(false);
 
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pollStartedAt = useRef<number | null>(null);
@@ -227,7 +325,10 @@ export default function Payment() {
     };
   }, []);
 
-  useEffect(() => {
+  // Troca de método feita pelo paciente: limpa o estado do método anterior. Fica no
+  // handler (e não num efeito sobre `method`) para a retomada ao abrir a tela poder
+  // escolher o método sem apagar o pagamento pendente que acabou de carregar.
+  function resetForMethodChange() {
     setPaymentData(null);
     setStatus('AGUARDANDO');
     setErrorText('');
@@ -236,11 +337,25 @@ export default function Payment() {
     setBlockedReason(null);
     setCopied(false);
     setCardResult(null);
+    setConfirmTrocaParaCartao(false);
     if (pollRef.current) {
       clearInterval(pollRef.current);
       pollRef.current = null;
     }
-  }, [method]);
+  }
+
+  function selectMethod(next: PaymentMethod, { confirmado = false } = {}) {
+    if (next === method || cardPending) return;
+    // R3: o QR já gerado continua pagável no banco mesmo se sumir da tela. Trocar para
+    // cartão com PIX pendente pode gerar duas cobranças pagas; pede confirmação.
+    const pixPendenteValido = Boolean(paymentData?.pix) && isPendingStatus(status) && !pixExpired;
+    if (next === 'cartao' && pixPendenteValido && !confirmado) {
+      setConfirmTrocaParaCartao(true);
+      return;
+    }
+    resetForMethodChange();
+    setMethod(next);
+  }
 
   // Carrega os cartoes salvos do paciente ao abrir a aba "Cartao" (estilo Uber:
   // reutilizar um cartao salvo ou cadastrar um novo, nunca obrigatorio).
@@ -290,11 +405,24 @@ export default function Payment() {
         }
 
         if (isPendingStatus(nextStatus)) {
-          const hasPixFields = Boolean(sync?.pix?.qrCode || sync?.pix?.qrCodeBase64 || sync?.pix?.ticketUrl);
-          if (hasPixFields) {
+          if (hasPixFields(sync as PaymentResponse)) {
             setMethod('pix');
             setPaymentData(sync as PaymentResponse);
             setStatus(nextStatus);
+            startPolling(consultaId);
+          } else if ((sync as PaymentResponse).pagamento?.metodo === 'PIX') {
+            // PIX em aberto sem o código: gerar outro é seguro, o backend exclui a cobrança
+            // anterior antes de criar a nova.
+            setMethod('pix');
+            setStatus(nextStatus);
+            setPixSemCodigo(true);
+            startPolling(consultaId);
+          } else {
+            // R2: pagamento pendente sem QR (cartão em análise). Não oferecer nova
+            // cobrança; acompanhar pelo mesmo polling do PIX.
+            setMethod('cartao');
+            setStatus(nextStatus);
+            setCardPending('em_analise');
             startPolling(consultaId);
           }
         }
@@ -334,7 +462,10 @@ export default function Payment() {
     };
 
     updateExpiration();
-    const id = setInterval(updateExpiration, 1000);
+    const id = setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      updateExpiration();
+    }, 1000);
     return () => clearInterval(id);
   }, [paymentData?.pix?.validade]);
 
@@ -363,6 +494,7 @@ export default function Payment() {
     setPollTimedOut(false);
 
     pollRef.current = setInterval(async () => {
+      if (document.visibilityState === 'hidden') return;
       try {
         const sync = await syncPagamento(currentConsultaId);
         const nextStatus = normalizeStatus(sync as PaymentResponse);
@@ -379,6 +511,8 @@ export default function Payment() {
 
         if (!isPendingStatus(nextStatus)) {
           stopPolling();
+          setPixSemCodigo(false);
+          releaseCardPending();
           return;
         }
 
@@ -394,6 +528,67 @@ export default function Payment() {
         // Silent polling errors to avoid interrupting checkout UI.
       }
     }, POLL_INTERVAL_MS);
+  }
+
+  // O cartão pendente terminou sem pagar (FALHOU, CANCELADO...): libera nova tentativa.
+  function releaseCardPending() {
+    if (!cardPendingRef.current) return;
+    setCardPending(null);
+    setErrorText('O pagamento com cartão não foi concluído. Você pode tentar novamente.');
+  }
+
+  // B1: a cobrança de cartão ficou sem resposta. Antes de liberar outra tentativa,
+  // pergunta ao servidor se ela existe.
+  async function reconcileCardPayment() {
+    if (!consultaId) return;
+    setCardPending('verificando');
+    setErrorText('');
+    try {
+      const sync = await syncPagamento(consultaId);
+      const nextStatus = normalizeStatus(sync as PaymentResponse);
+      setStatus(nextStatus);
+      if (nextStatus === 'PAGO') {
+        navigate('/dashboard', { replace: true, state: { paymentSuccess: true, consultaId } });
+        return;
+      }
+      if (isPendingStatus(nextStatus)) {
+        setCardPending('em_analise');
+        startPolling(consultaId);
+        return;
+      }
+      setCardPending(null);
+      setErrorText('O pagamento com cartão não foi concluído. Você pode tentar novamente.');
+    } catch (error) {
+      if (isSemPagamentoError(error)) {
+        setCardPending(null);
+        setErrorText('Não recebemos a resposta do pagamento e nenhuma cobrança foi registrada. Você pode tentar novamente.');
+        return;
+      }
+      setCardPending('sem_confirmacao');
+    }
+  }
+
+  // B1: o POST do PIX ficou sem resposta. Se o servidor chegou a gerar a cobrança,
+  // mostra o QR dela em vez de criar outra.
+  async function retomarPixSemResposta(id: string): Promise<boolean> {
+    try {
+      const sync = await syncPagamento(id);
+      const nextStatus = normalizeStatus(sync as PaymentResponse);
+      if (nextStatus === 'PAGO') {
+        navigate('/dashboard', { replace: true, state: { paymentSuccess: true, consultaId: id } });
+        return true;
+      }
+      if (isPendingStatus(nextStatus) && hasPixFields(sync as PaymentResponse)) {
+        setPaymentData(sync as PaymentResponse);
+        setStatus(nextStatus);
+        setPixExpired(false);
+        startPolling(id);
+        return true;
+      }
+    } catch {
+      // Sem pagamento registrado (404) ou servidor ainda fora: segue para a mensagem de erro.
+    }
+    return false;
   }
 
   async function handleManualCheck() {
@@ -416,6 +611,7 @@ export default function Payment() {
         startPolling(consultaId);
       } else {
         stopPolling();
+        releaseCardPending();
       }
     } catch (error) {
       setErrorText(getErrorMessage(error, 'Não foi possível verificar o pagamento agora. Tente novamente em instantes.'));
@@ -441,8 +637,7 @@ export default function Payment() {
       // o frontend nao envia mais valorCentavos, o backend ignora se enviado.
       const data = (await criarPagamento({ consultaId, metodoPagamento: 'pix' })) as PaymentResponse;
 
-      const hasPixFields = Boolean(data?.pix?.qrCode || data?.pix?.qrCodeBase64 || data?.pix?.ticketUrl);
-      if (!hasPixFields) {
+      if (!hasPixFields(data)) {
         setErrorText('Resposta de PIX inválida: QR Code não retornado pelo backend.');
         return;
       }
@@ -450,8 +645,10 @@ export default function Payment() {
       setPaymentData(data);
       setStatus(normalizeStatus(data));
       setPixExpired(false);
+      setPixSemCodigo(false);
       startPolling(consultaId);
     } catch (error) {
+      if (isSemRespostaError(error) && await retomarPixSemResposta(consultaId)) return;
       const { blockedReason: reason, message } = classifyPaymentError(error, 'Falha ao gerar pagamento PIX.');
       setBlockedReason(reason);
       setErrorText(message);
@@ -474,11 +671,18 @@ export default function Payment() {
 
     if (aprovado === true || pagamentoStatus === 'PAGO') {
       navigate('/dashboard', { replace: true, state: { paymentSuccess: true, consultaId } });
+      return;
     }
+    if (aprovado === false) return;
+
+    // R2: sem resultado definitivo (cartão em análise no Asaas). Bloqueia novas
+    // tentativas e acompanha pelo polling até PAGO ou recusa.
+    setCardPending('em_analise');
+    if (consultaId) startPolling(consultaId);
   }
 
   async function handlePagarComCartaoSalvo(cartaoId: string) {
-    if (!consultaId || submittingRef.current) return;
+    if (!consultaId || submittingRef.current || cardPendingRef.current) return;
     submittingRef.current = true;
 
     setCardSubmitting(true);
@@ -490,6 +694,10 @@ export default function Payment() {
       const data = await pagarComCartaoToken({ consultaId, cartaoId });
       handleCardPaymentResult(data);
     } catch (error) {
+      if (isSemRespostaError(error)) {
+        await reconcileCardPayment();
+        return;
+      }
       const { blockedReason: reason, message } = classifyPaymentError(error, 'Falha ao pagar com o cartão salvo.');
       setBlockedReason(reason);
       setErrorText(message);
@@ -504,6 +712,8 @@ export default function Payment() {
       setErrorText('ID da consulta não encontrado.');
       return;
     }
+    if (submittingRef.current || cardPendingRef.current) return;
+    submittingRef.current = true;
 
     setErrorText('');
     setBlockedReason(null);
@@ -522,9 +732,15 @@ export default function Payment() {
       });
       handleCardPaymentResult(data);
     } catch (error) {
+      if (isSemRespostaError(error)) {
+        await reconcileCardPayment();
+        return;
+      }
       const { blockedReason: reason, message } = classifyPaymentError(error, 'Falha ao pagar com o cartão.');
       setBlockedReason(reason);
       setErrorText(message);
+    } finally {
+      submittingRef.current = false;
     }
   }
 
@@ -546,17 +762,16 @@ export default function Payment() {
   }
 
   const pix = paymentData?.pix;
-  const validadeText = pix?.validade ? new Date(pix.validade).toLocaleString('pt-BR') : null;
+  const validadeText = pix?.validade ? formatPixValidade(pix.validade) : null;
 
   // Consulta de outro paciente (403): bloqueia o acesso à tela inteira, sem
   // oferecer nenhuma opção de pagamento.
   if (blockedReason === 'acesso_negado') {
     return (
       <div style={{ minHeight: '100vh', backgroundColor: Colors.bg, display: 'flex', flexDirection: 'column' }}>
-        <div style={{ backgroundColor: Colors.primary, padding: '28px 16px 16px', borderRadius: '0 0 20px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <button onClick={() => navigate(-1)} style={{ color: '#fff', fontSize: 15, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}>← Voltar</button>
+        <div style={{ backgroundColor: Colors.primary, padding: '28px 16px 16px', borderRadius: '0 0 20px 20px', display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center' }}>
+          <button onClick={voltar} style={{ justifySelf: 'start', color: '#fff', fontSize: 15, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}>← Voltar</button>
           <span style={{ color: '#fff', fontSize: 18, fontWeight: 800 }}>Pagamento</span>
-          <div style={{ width: 50 }} />
         </div>
         <div style={{ flex: 1, padding: 20, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <div style={{ textAlign: 'center' }}>
@@ -576,10 +791,9 @@ export default function Payment() {
   return (
     <div style={{ minHeight: '100vh', backgroundColor: Colors.bg, display: 'flex', flexDirection: 'column' }}>
       {/* Header */}
-      <div style={{ backgroundColor: Colors.primary, padding: '28px 16px 16px', borderRadius: '0 0 20px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <button onClick={() => navigate(-1)} style={{ color: '#fff', fontSize: 15, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}>← Voltar</button>
+      <div style={{ backgroundColor: Colors.primary, padding: '28px 16px 16px', borderRadius: '0 0 20px 20px', display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center' }}>
+        <button onClick={voltar} style={{ justifySelf: 'start', color: '#fff', fontSize: 15, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}>← Voltar</button>
         <span style={{ color: '#fff', fontSize: 18, fontWeight: 800 }}>Pagamento</span>
-        <div style={{ width: 50 }} />
       </div>
 
       <div style={{ flex: 1, padding: 20, overflowY: 'auto' }}>
@@ -590,33 +804,37 @@ export default function Payment() {
             <span style={{ fontSize: 13, color: Colors.textPrimary, fontFamily: 'monospace', fontWeight: 700 }}>{consultaId.slice(0, 12)}…</span>
           </div>
         )}
-        {typeof state?.valor === 'number' && (
+        {(valorCentavos !== undefined || loadingValor) && (
           <div style={{ backgroundColor: Colors.card, borderRadius: 16, padding: '14px 16px', marginBottom: 20, boxShadow: '0 2px 8px rgba(0,0,0,0.06)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: 15, color: Colors.textSecondary, fontWeight: 600 }}>Valor</span>
-            <span style={{ fontSize: 20, fontWeight: 900, color: Colors.primary }}>R$ {(state.valor / 100).toFixed(2)}</span>
+            {valorCentavos !== undefined ? (
+              <span style={{ fontSize: 20, fontWeight: 900, color: Colors.primary }}>{formatBRL(valorCentavos / 100)}</span>
+            ) : (
+              <span role="status" aria-live="polite" style={{ fontSize: 14, color: Colors.textMuted, fontWeight: 600 }}>Carregando valor…</span>
+            )}
           </div>
         )}
 
         {/* Method selector: cards com icone + descricao, estilo checkout profissional */}
         <p style={{ fontSize: 13, fontWeight: 700, color: Colors.textSecondary, marginBottom: 10 }}>Forma de pagamento</p>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 20 }}>
-          {PAYMENT_METHOD_OPTIONS.map(opt => {
+          {opcoesDePagamento().map(opt => {
             const selected = method === opt.id;
             return (
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => setMethod(opt.id)}
-                disabled={loading}
+                onClick={() => selectMethod(opt.id)}
+                disabled={loading || Boolean(cardPending)}
                 aria-label={opt.ariaLabel}
                 aria-pressed={selected}
                 style={{
                   display: 'flex', alignItems: 'center', gap: 14, textAlign: 'left', width: '100%',
-                  padding: '14px 16px', borderRadius: Radius.lg, cursor: loading ? 'not-allowed' : 'pointer',
+                  padding: '14px 16px', borderRadius: Radius.lg, cursor: (loading || cardPending) ? 'not-allowed' : 'pointer',
                   backgroundColor: selected ? Colors.accentSoft : Colors.card,
                   border: `2px solid ${selected ? Colors.primary : Colors.border}`,
                   boxShadow: selected ? `0 4px 12px ${Colors.primary}29` : '0 2px 6px rgba(0,0,0,0.05)',
-                  transition: 'all 0.18s', opacity: loading ? 0.6 : 1,
+                  transition: 'all 0.18s', opacity: (loading || cardPending) ? 0.6 : 1,
                 }}
               >
                 <span style={{
@@ -639,8 +857,9 @@ export default function Payment() {
           {/* Dinheiro: backend (Asaas) ainda nao tem endpoint equivalente — ver
               docs/processes/pagamentos-consulta.md. Mantido visivel e desabilitado
               (em vez de omitido) para deixar claro que a opcao esta planejada. */}
-          <div aria-disabled="true" style={{
+          <button type="button" disabled aria-disabled="true" aria-label="Dinheiro (indisponível)" style={{
             display: 'flex', alignItems: 'center', gap: 14, padding: '14px 16px', borderRadius: Radius.lg,
+            width: '100%', textAlign: 'left', cursor: 'not-allowed', font: 'inherit',
             backgroundColor: Colors.borderLight, border: `2px dashed ${Colors.border}`,
           }}>
             <span style={{
@@ -654,11 +873,27 @@ export default function Payment() {
               <span style={{ display: 'block', fontSize: 15, fontWeight: 800, color: Colors.textMuted }}>Dinheiro</span>
               <span style={{ display: 'block', fontSize: 12, color: Colors.textMuted, fontWeight: 600, marginTop: 2 }}>Em breve — pagamento presencial na consulta</span>
             </span>
-            <span style={{ fontSize: 11, fontWeight: 800, color: Colors.warning, backgroundColor: Colors.warningLight, padding: '4px 10px', borderRadius: Radius.full, flexShrink: 0 }}>
-              Em breve
+            <span style={{ fontSize: 12, fontWeight: 800, color: Colors.warning, backgroundColor: Colors.warningLight, padding: '4px 10px', borderRadius: Radius.full, flexShrink: 0 }}>
+              Indisponível
             </span>
-          </div>
+          </button>
         </div>
+
+        {confirmTrocaParaCartao && (
+          <div role="alertdialog" aria-labelledby="troca-cartao-titulo" style={{ backgroundColor: Colors.warningLight, borderRadius: 12, padding: '12px 16px', marginBottom: 16, border: '1px solid #FFB74D' }}>
+            <p id="troca-cartao-titulo" style={{ fontSize: 14, color: '#E65100', fontWeight: 700, marginBottom: 10 }}>
+              Você já gerou um PIX para esta consulta. Se pagar com cartão e também pagar o PIX, serão duas cobranças.
+            </p>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" onClick={() => setConfirmTrocaParaCartao(false)} style={{ backgroundColor: '#E65100', color: '#fff', border: 'none', borderRadius: 8, padding: '8px 14px', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}>
+                Continuar com o PIX
+              </button>
+              <button type="button" onClick={() => selectMethod('cartao', { confirmado: true })} style={{ backgroundColor: 'transparent', color: '#E65100', border: '1px solid #E65100', borderRadius: 8, padding: '8px 14px', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}>
+                Pagar com cartão mesmo assim
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Error banner */}
         {errorText && (
@@ -700,14 +935,20 @@ export default function Payment() {
               </div>
             )}
 
-            {!paymentData && !checkingExisting && blockedReason !== 'consulta_nao_concluida' && blockedReason !== 'consulta_ja_paga' && (
+            {pixSemCodigo && !paymentData && (
+              <p role="status" style={{ fontSize: 14, color: Colors.textSecondary, marginBottom: 12, lineHeight: 1.5 }}>
+                Você já tem um PIX em aberto para esta consulta. Se já pagou, aguarde: a confirmação aparece aqui. Se ainda não pagou, gere um novo código; o anterior deixa de valer.
+              </p>
+            )}
+
+            {!paymentData && !checkingExisting && blockedReason !== 'consulta_nao_concluida' && blockedReason !== 'consulta_ja_paga' && blockedReason !== 'pagamento_bloqueado' && (
               <button type="button" onClick={createPixPayment} disabled={loading || !consultaId || patientCpfMissing} style={{
                 width: '100%', backgroundColor: Colors.primary, borderRadius: Radius.md, padding: 18,
                 border: 'none', cursor: (loading || !consultaId || patientCpfMissing) ? 'not-allowed' : 'pointer',
                 color: '#fff', fontSize: 16, fontWeight: 700, opacity: (loading || !consultaId || patientCpfMissing) ? 0.6 : 1,
                 boxShadow: `0 6px 12px ${Colors.primary}59`,
               }}>
-                {loading ? 'Gerando PIX…' : 'Gerar código PIX'}
+                {loading ? 'Gerando PIX…' : pixSemCodigo ? 'Gerar novo código PIX' : 'Gerar código PIX'}
               </button>
             )}
 
@@ -725,7 +966,7 @@ export default function Payment() {
               <div style={{ backgroundColor: Colors.card, borderRadius: 20, padding: 24, boxShadow: '0 4px 16px rgba(0,0,0,0.08)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%' }}>
                   <span style={{ fontSize: 13, color: Colors.textMuted, fontWeight: 600 }}>Status</span>
-                  <span style={{ fontSize: 13, fontWeight: 800, color: status === 'PAGO' ? Colors.success : Colors.primary }}>{status}</span>
+                  <span style={{ fontSize: 13, fontWeight: 800, color: status === 'PAGO' ? Colors.success : Colors.primary }}>{formatStatusLabel(status)}</span>
                 </div>
                 {validadeText && (
                   <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%' }}>
@@ -750,13 +991,13 @@ export default function Payment() {
                   </div>
                 )}
 
-                {pix.ticketUrl && (
-                  <a href={pix.ticketUrl} target="_blank" rel="noreferrer" style={{ width: '100%', textAlign: 'center', backgroundColor: '#00B3FF22', color: '#0077AA', borderRadius: 12, padding: '14px 0', display: 'block', fontWeight: 700, fontSize: 15, textDecoration: 'none' }}>
+                {safeExternalUrl(pix.ticketUrl) && (
+                  <a href={safeExternalUrl(pix.ticketUrl) ?? undefined} target="_blank" rel="noopener noreferrer" style={{ width: '100%', textAlign: 'center', backgroundColor: '#00B3FF22', color: '#0077AA', borderRadius: 12, padding: '14px 0', display: 'block', fontWeight: 700, fontSize: 15, textDecoration: 'none' }}>
                     Abrir link de pagamento ↗
                   </a>
                 )}
 
-                {pollTimedOut && !pixExpired && (
+                {pollTimedOut && !pixExpired && isPendingStatus(status) && (
                   <div style={{ width: '100%', textAlign: 'center' }}>
                     <p style={{ fontSize: 12, color: Colors.textMuted, marginBottom: 8 }}>
                       Ainda não recebemos a confirmação do pagamento. Isso pode levar alguns minutos — você pode continuar aguardando ou verificar manualmente.
@@ -767,7 +1008,7 @@ export default function Payment() {
                   </div>
                 )}
 
-                {pixExpired && (
+                {(pixExpired || status === 'FALHOU') && (
                   <button type="button" onClick={createPixPayment} disabled={loading} style={{ width: '100%', backgroundColor: Colors.primary, borderRadius: Radius.md, padding: 16, border: 'none', cursor: 'pointer', color: '#fff', fontWeight: 700, fontSize: 15 }}>
                     Gerar novo código PIX
                   </button>
@@ -783,6 +1024,26 @@ export default function Payment() {
           </>
         ) : (
             <>
+              {cardPending && (
+                <div role="status" aria-live="polite" style={{ backgroundColor: Colors.warningLight, borderRadius: 12, padding: '12px 16px', marginBottom: 16, border: '1px solid #FFB74D' }}>
+                  <span style={{ fontSize: 14, color: '#E65100', fontWeight: 700, display: 'block' }}>
+                    {cardPending === 'verificando' && 'Verificando pagamento…'}
+                    {cardPending === 'em_analise' && 'Pagamento em análise. Assim que for confirmado, você volta ao painel. Não pague de novo para não gerar duas cobranças.'}
+                    {cardPending === 'sem_confirmacao' && 'Não conseguimos confirmar se o pagamento foi feito. Para não cobrar duas vezes, verifique antes de tentar de novo.'}
+                  </span>
+                  {(cardPending === 'sem_confirmacao' || (cardPending === 'em_analise' && pollTimedOut)) && (
+                    <button
+                      type="button"
+                      onClick={cardPending === 'sem_confirmacao' ? reconcileCardPayment : handleManualCheck}
+                      disabled={manualChecking}
+                      style={{ marginTop: 10, backgroundColor: '#E65100', color: '#fff', border: 'none', borderRadius: 8, padding: '8px 14px', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}
+                    >
+                      {manualChecking ? 'Verificando…' : 'Verificar pagamento agora'}
+                    </button>
+                  )}
+                </div>
+              )}
+
               {loadingCartoes && (
                 <div style={{ textAlign: 'center', padding: '16px 0', fontSize: 13, color: Colors.textMuted, fontWeight: 600 }}>
                   Carregando cartões salvos…
@@ -812,13 +1073,13 @@ export default function Payment() {
                           <button
                             type="button"
                             onClick={() => handlePagarComCartaoSalvo(c.id)}
-                            disabled={cardSubmitting || !consultaId || Boolean(blockedReason) || patientCpfMissing}
+                            disabled={cardSubmitting || !consultaId || Boolean(blockedReason) || patientCpfMissing || Boolean(cardPending)}
                             aria-label={`Pagar com cartão terminado em ${c.ultimosDigitos}`}
                             style={{
                               backgroundColor: Colors.primary, color: '#fff', border: 'none', borderRadius: 8,
                               padding: '8px 12px', fontWeight: 700, fontSize: 12,
                               cursor: cardSubmitting ? 'not-allowed' : 'pointer',
-                              opacity: (cardSubmitting || !consultaId || Boolean(blockedReason) || patientCpfMissing) ? 0.6 : 1,
+                              opacity: (cardSubmitting || !consultaId || Boolean(blockedReason) || patientCpfMissing || cardPending) ? 0.6 : 1,
                             }}
                           >
                             {cardSubmitting ? 'Pagando…' : 'Pagar'}
@@ -862,7 +1123,7 @@ export default function Payment() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => setMethod('pix')}
+                    onClick={() => selectMethod('pix')}
                     style={{ backgroundColor: '#C62828', color: '#fff', border: 'none', borderRadius: 8, padding: '8px 14px', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}
                   >
                     Tentar pagar com Pix
@@ -871,7 +1132,7 @@ export default function Payment() {
               )}
 
               {!loadingCartoes && (cartoesSalvos.length === 0 || showNovoCartaoForm)
-                && blockedReason !== 'consulta_ja_paga' && !patientCpfMissing && (
+                && blockedReason !== 'consulta_ja_paga' && blockedReason !== 'pagamento_bloqueado' && !patientCpfMissing && (
                 <div style={{ backgroundColor: Colors.card, borderRadius: 16, padding: 16, boxShadow: '0 2px 8px rgba(0,0,0,0.06)' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
                     <span style={{
@@ -885,7 +1146,7 @@ export default function Payment() {
                   </div>
                   <CreditCardForm
                     submitLabel="Pagar com este cartão"
-                    disabled={!consultaId || Boolean(blockedReason)}
+                    disabled={!consultaId || Boolean(blockedReason) || Boolean(cardPending)}
                     onTokenized={handleTokenizedNewCard}
                   >
                     <div style={{ marginBottom: 12 }}>
@@ -898,9 +1159,12 @@ export default function Payment() {
                         onChange={e => setInstallments(Number(e.target.value))}
                         style={{ width: '100%', backgroundColor: Colors.inputBg, borderRadius: 12, padding: '12px 14px', fontSize: 14, border: `1px solid ${Colors.border}`, color: Colors.textPrimary }}
                       >
-                        {Array.from({ length: 12 }, (_, i) => i + 1).map(n => (
-                          <option key={n} value={n}>{n === 1 ? 'À vista' : `${n}x`}</option>
-                        ))}
+                        {Array.from({ length: 12 }, (_, i) => i + 1).map(n => {
+                          const label = valorCentavos !== undefined
+                            ? installmentLabel(valorCentavos, n)
+                            : (n === 1 ? 'À vista' : `${n}x`);
+                          return <option key={n} value={n}>{label}</option>;
+                        })}
                       </select>
                     </div>
                     <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16, fontSize: 13, color: Colors.textSecondary, fontWeight: 600 }}>

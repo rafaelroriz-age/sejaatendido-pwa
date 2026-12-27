@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import Colors, { Radius } from '../theme/colors';
 import { tokenizeCreditCard } from '../services/asaas';
+import { maskPhone } from '../utils/phone';
 
 // Formulário de cartão novo: tokeniza diretamente com o Asaas (número/CVV nunca
 // chegam ao nosso backend) e devolve apenas o token + metadados de exibição.
@@ -43,13 +44,6 @@ function maskCep(v: string): string {
   return d.length > 5 ? `${d.slice(0, 5)}-${d.slice(5)}` : d;
 }
 
-function maskPhone(v: string): string {
-  const d = onlyDigits(v).slice(0, 11);
-  if (d.length <= 2) return `(${d}`;
-  if (d.length <= 7) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
-  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
-}
-
 function getTokenizeErrorMessage(error: unknown): string {
   const anyErr = error as any;
   const asaasMessage = anyErr?.response?.data?.errors?.[0]?.description;
@@ -68,6 +62,7 @@ export default function CreditCardForm({ onTokenized, submitLabel = 'Salvar cart
   const [numeroEndereco, setNumeroEndereco] = useState('');
   const [telefone, setTelefone] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [errorText, setErrorText] = useState('');
 
   function validate(): string | null {
@@ -85,12 +80,15 @@ export default function CreditCardForm({ onTokenized, submitLabel = 'Salvar cart
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    // Trava síncrona: o useState não impede dois submits no mesmo tick.
+    if (submittingRef.current) return;
     const validationError = validate();
     if (validationError) {
       setErrorText(validationError);
       return;
     }
 
+    submittingRef.current = true;
     setErrorText('');
     setSubmitting(true);
     try {
@@ -121,6 +119,7 @@ export default function CreditCardForm({ onTokenized, submitLabel = 'Salvar cart
     } catch (error) {
       setErrorText(getTokenizeErrorMessage(error));
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }
@@ -128,7 +127,7 @@ export default function CreditCardForm({ onTokenized, submitLabel = 'Salvar cart
   const isBusy = submitting || Boolean(disabled);
   const inputStyle: React.CSSProperties = {
     width: '100%', backgroundColor: Colors.inputBg, borderRadius: 12, padding: '12px 14px',
-    fontSize: 14, border: `1px solid ${Colors.border}`, color: Colors.textPrimary, outline: 'none', boxSizing: 'border-box',
+    fontSize: 16, border: `1px solid ${Colors.border}`, color: Colors.textPrimary, outline: 'none', boxSizing: 'border-box',
   };
   const labelStyle: React.CSSProperties = { fontSize: 12, fontWeight: 700, color: Colors.textSecondary, marginBottom: 6, display: 'block' };
   const fieldWrap: React.CSSProperties = { marginBottom: 12 };
@@ -189,7 +188,7 @@ export default function CreditCardForm({ onTokenized, submitLabel = 'Salvar cart
         <div style={{ flex: 1 }}>
           <label htmlFor="cc-telefone" style={labelStyle}>Telefone do titular</label>
           <input id="cc-telefone" inputMode="tel" autoComplete="tel" value={telefone}
-            onChange={e => setTelefone(maskPhone(e.target.value))} placeholder="(00) 90000-0000"
+            onChange={e => setTelefone(maskPhone(e.target.value, { abreParentesePeloVazio: true }))} placeholder="(00) 90000-0000"
             disabled={isBusy} style={inputStyle} />
         </div>
       </div>

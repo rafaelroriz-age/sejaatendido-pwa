@@ -1,13 +1,18 @@
-import { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { formatRoleLabel } from '../utils/labels';
 import { getUser, clearAuthSession, User } from '../storage/localStorage';
+import { performLogout } from '../utils/logout';
 import {
   fetchAdminDashboard,
   fetchMedicosPendentes,
   fetchAdminMedicos,
   aprovarMedico,
   rejeitarMedico,
+  definirEspecialidadesMedico,
+  definirDisponibilidadeMedico,
   fetchAdminConsultas,
+  definirDesfechoConsulta,
   fetchAdminUsuarios,
   deleteAdminUsuario,
   AdminDashboardStats,
@@ -16,6 +21,9 @@ import {
   Consulta,
 } from '../services/api';
 import { showErrorAlert } from '../utils/errorHandler';
+import { alertDialog, confirmDialog, promptDialog } from '../utils/dialog';
+import { formatBRL } from '../utils/format';
+import { maskCpfPartial } from '../utils/cpf';
 import Colors, { Font, Space, Radius } from '../theme/colors';
 import Avatar from '../components/Avatar';
 import Card from '../components/Card';
@@ -28,10 +36,18 @@ import {
   isConsultaConcluida,
   isConsultaPendente,
   isConsultaRecusada,
+  podeFinalizarConsulta,
 } from '../constants/consultaStatus';
 import { formatConsultaDate, formatConsultaDateTime } from '../utils/datetime';
 
+const DIAS_SEMANA = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+
 type Tab = 'pendentes' | 'medicos' | 'consultas' | 'usuarios';
+const TAB_ORDER: Tab[] = ['pendentes', 'medicos', 'consultas', 'usuarios'];
+const tabId = (t: Tab) => `admin-tab-${t}`;
+const panelId = (t: Tab) => `admin-panel-${t}`;
+
+interface BatchSummary { aprovados: number; falhas: string[]; }
 
 function StatusBadge({ status }: { status?: string }) {
   const s = (status ?? '').toUpperCase();
@@ -49,7 +65,7 @@ function StatusBadge({ status }: { status?: string }) {
   else if (s.includes('CANCEL') || s.includes('RECUS')) { bg = Colors.errorLight; color = Colors.error; label = 'Cancelada'; }
   else if (s.includes('CONCLU') || s.includes('FINALIZ')) { bg = Colors.infoLight; color = Colors.info; label = 'Concluída'; }
   return (
-    <span style={{ backgroundColor: bg, color, fontSize: 11, fontWeight: 700, padding: '3px 10px', borderRadius: Radius.full }}>
+    <span style={{ backgroundColor: bg, color, fontSize: 12, fontWeight: 700, padding: '3px 10px', borderRadius: Radius.full }}>
       {label}
     </span>
   );
@@ -63,12 +79,18 @@ export default function AdminDashboard() {
   const [stats, setStats] = useState<AdminDashboardStats | null>(null);
   const [pendentes, setPendentes] = useState<AdminMedico[]>([]);
   const [medicos, setMedicos] = useState<AdminMedico[]>([]);
+  const [agendaAberta, setAgendaAberta] = useState<string | null>(null);
+  const [agendaDias, setAgendaDias] = useState<number[]>([]);
+  const [agendaInicio, setAgendaInicio] = useState('08:00');
+  const [agendaFim, setAgendaFim] = useState('18:00');
+  const [agendaSlot, setAgendaSlot] = useState(30);
   const [consultas, setConsultas] = useState<Consulta[]>([]);
   const [usuarios, setUsuarios] = useState<AdminUsuario[]>([]);
 
   const [loadingInit, setLoadingInit] = useState(true);
   const [loadingTab, setLoadingTab] = useState(false);
   const [actionId, setActionId] = useState<string | null>(null);
+  const [batchSummary, setBatchSummary] = useState<BatchSummary | null>(null);
 
   useEffect(() => {
     async function init() {
@@ -111,22 +133,37 @@ export default function AdminDashboard() {
   useEffect(() => { loadTab(tab); }, [tab, loadTab]);
 
   async function handleLogout() {
-    await clearAuthSession();
+    await performLogout();
     navigate('/login', { replace: true });
+  }
+
+  async function aprovarEmLote(lista: AdminMedico[]) {
+    setBatchSummary(null);
+    const results = await Promise.allSettled(lista.map(m => aprovarMedico(m.id)));
+    const falhas: string[] = [];
+    let aprovados = 0;
+    results.forEach((r, i) => {
+      if (r.status === 'fulfilled') aprovados++;
+      else falhas.push(lista[i].usuario?.nome ?? lista[i].id);
+    });
+    if (aprovados > 0 && stats) {
+      setStats({
+        ...stats,
+        medicosPendentes: Math.max(0, stats.medicosPendentes - aprovados),
+        medicosAprovados: stats.medicosAprovados + aprovados,
+      });
+    }
+    setBatchSummary({ aprovados, falhas });
+    setActionId(null);
+    await loadTab('pendentes');
   }
 
   async function handleAprovarTodos() {
     if (pendentes.length === 0) return;
-    if (!window.confirm(`Aprovar todos os ${pendentes.length} médicos pendentes? Um email será enviado a cada um.`)) return;
+    const confirmed = await confirmDialog(`Aprovar todos os ${pendentes.length} médicos pendentes? Um email será enviado a cada um.`, 'Aprovar todos');
+    if (!confirmed) return;
     setActionId('__all__');
-    let aprovados = 0;
-    for (const m of pendentes) {
-      try { await aprovarMedico(m.id); aprovados++; } catch { /* skip individual failures */ }
-    }
-    setPendentes([]);
-    if (stats) setStats({ ...stats, medicosPendentes: 0, medicosAprovados: stats.medicosAprovados + aprovados });
-    setActionId(null);
-    window.alert(`${aprovados} médico(s) aprovado(s) com sucesso!`);
+    await aprovarEmLote(pendentes);
   }
 
   function hasCrmValidado(m: AdminMedico): boolean {
@@ -141,72 +178,123 @@ export default function AdminDashboard() {
 
   async function handleAutoAprovarCrmValidado() {
     const candidatos = pendentes.filter(hasCrmValidado);
-    if (candidatos.length === 0) {
-      window.alert('Nenhum médico pendente com CRM validado encontrado.');
-      return;
-    }
-    if (!window.confirm(`Autoaprovar ${candidatos.length} médico(s) com CRM validado?`)) return;
-
+    if (candidatos.length === 0) return;
+    const confirmed = await confirmDialog(`Autoaprovar ${candidatos.length} médico(s) com CRM validado?`, 'Autoaprovar CRM validado');
+    if (!confirmed) return;
     setActionId('__crm__');
-    let aprovados = 0;
-    for (const m of candidatos) {
-      try {
-        await aprovarMedico(m.id);
-        aprovados++;
-      } catch {
-        // ignore individual failures and continue
-      }
-    }
+    await aprovarEmLote(candidatos);
+  }
 
-    if (aprovados > 0) {
-      setPendentes(prev => prev.filter(m => !candidatos.some(c => c.id === m.id)));
-      if (stats) {
-        setStats({
-          ...stats,
-          medicosPendentes: Math.max(0, stats.medicosPendentes - aprovados),
-          medicosAprovados: stats.medicosAprovados + aprovados,
-        });
-      }
-    }
+  function handleTabKeyDown(e: React.KeyboardEvent, current: Tab) {
+    const i = TAB_ORDER.indexOf(current);
+    let next: number | null = null;
+    if (e.key === 'ArrowRight') next = (i + 1) % TAB_ORDER.length;
+    else if (e.key === 'ArrowLeft') next = (i - 1 + TAB_ORDER.length) % TAB_ORDER.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = TAB_ORDER.length - 1;
+    if (next === null) return;
+    e.preventDefault();
+    const t = TAB_ORDER[next];
+    setTab(t);
+    document.getElementById(tabId(t))?.focus();
+  }
 
-    setActionId(null);
-    window.alert(`${aprovados} médico(s) autoaprovado(s) por CRM validado.`);
+  async function handleDesfecho(id: string, status: 'CONCLUIDA' | 'CANCELADA') {
+    const confirmed = status === 'CONCLUIDA'
+      ? await confirmDialog('Marcar que a consulta aconteceu? O paciente recebe o aviso para pagar por Pix.', 'A consulta aconteceu')
+      : await confirmDialog('Cancelar esta consulta, sem cobrança? Paciente e médico são avisados.', 'A consulta não aconteceu');
+    if (!confirmed) return;
+    setActionId(id);
+    try {
+      await definirDesfechoConsulta(id, status);
+      setConsultas(cs => cs.map(c => (c.id === id ? { ...c, status } : c)));
+    } catch (error) {
+      showErrorAlert(error, 'Erro ao atualizar consulta');
+    } finally { setActionId(null); }
   }
 
   async function handleAprovar(id: string) {
-    if (!window.confirm('Aprovar este médico? Um email será enviado automaticamente.')) return;
+    const confirmed = await confirmDialog('Aprovar este médico? Um email será enviado automaticamente.', 'Aprovar médico');
+    if (!confirmed) return;
     setActionId(id);
     try {
       await aprovarMedico(id);
       setPendentes(p => p.filter(m => m.id !== id));
       if (stats) setStats({ ...stats, medicosPendentes: Math.max(0, stats.medicosPendentes - 1), medicosAprovados: stats.medicosAprovados + 1 });
-      window.alert('Médico aprovado! Email enviado ao médico.');
+      await alertDialog('Médico aprovado! Email enviado ao médico.', 'Sucesso');
     } catch (error) {
       showErrorAlert(error, 'Erro ao aprovar médico');
     } finally { setActionId(null); }
   }
 
   async function handleRejeitar(id: string) {
-    const motivo = window.prompt('Informe o motivo da rejeição:');
-    if (!motivo || !motivo.trim()) { window.alert('Informe o motivo da rejeição.'); return; }
+    const motivo = await promptDialog('Informe o motivo da rejeição:', 'Rejeitar médico');
+    if (!motivo || !motivo.trim()) { await alertDialog('Informe o motivo da rejeição.'); return; }
+    const confirmed = await confirmDialog('Rejeitar este médico com o motivo informado?', 'Rejeitar médico');
+    if (!confirmed) return;
     setActionId(id);
     try {
       await rejeitarMedico(id, motivo.trim());
       setPendentes(p => p.filter(m => m.id !== id));
       if (stats) setStats({ ...stats, medicosPendentes: Math.max(0, stats.medicosPendentes - 1) });
-      window.alert('Médico rejeitado.');
+      await alertDialog('Médico rejeitado.', 'Sucesso');
     } catch (error) {
       showErrorAlert(error, 'Erro ao rejeitar médico');
     } finally { setActionId(null); }
   }
 
+  async function handleDefinirEspecialidade(m: AdminMedico) {
+    const valor = await promptDialog(
+      'Informe a(s) especialidade(s), separadas por vírgula:',
+      'Especialidade do médico',
+      (m.especialidades ?? []).join(', '),
+    );
+    if (valor === null) return;
+    const lista = valor.split(',').map(e => e.trim()).filter(Boolean);
+    if (!lista.length) { await alertDialog('Informe ao menos uma especialidade.'); return; }
+    setActionId(m.id);
+    try {
+      await definirEspecialidadesMedico(m.id, lista);
+      setMedicos(await fetchAdminMedicos());
+    } catch (error) {
+      showErrorAlert(error, 'Erro ao definir especialidade');
+    } finally { setActionId(null); }
+  }
+
+  function abrirAgenda(m: AdminMedico) {
+    setAgendaAberta(m.id);
+    setAgendaDias([]);
+  }
+
+  async function salvarAgenda(m: AdminMedico, ativo: boolean) {
+    const diasAlvo = ativo ? agendaDias : (m.disponibilidades ?? []).filter(d => d.ativo).map(d => d.diaSemana);
+    if (!diasAlvo.length) { await alertDialog(ativo ? 'Marque ao menos um dia da semana.' : 'Este médico não tem dias ativos.'); return; }
+    if (ativo && agendaInicio >= agendaFim) { await alertDialog('O horário inicial deve ser anterior ao final.'); return; }
+    if (!ativo && !(await confirmDialog('Desativar todos os dias ativos da agenda deste médico? Ele deixa de aparecer para o paciente.', 'Desativar agenda'))) return;
+    const itens = diasAlvo.map(diaSemana => {
+      const atual = (m.disponibilidades ?? []).find(d => d.diaSemana === diaSemana);
+      return ativo
+        ? { diaSemana, horaInicio: agendaInicio, horaFim: agendaFim, duracaoSlot: agendaSlot, ativo: true }
+        : { diaSemana, horaInicio: atual?.horaInicio ?? '08:00', horaFim: atual?.horaFim ?? '18:00', duracaoSlot: atual?.duracaoSlot ?? 60, ativo: false };
+    });
+    setActionId(m.id);
+    try {
+      await definirDisponibilidadeMedico(m.id, itens);
+      setMedicos(await fetchAdminMedicos());
+      setAgendaAberta(null);
+    } catch (error) {
+      showErrorAlert(error, 'Erro ao salvar agenda');
+    } finally { setActionId(null); }
+  }
+
   async function handleDeleteUsuario(id: string, nome: string) {
-    if (!window.confirm(`Deletar "${nome}" e todos os dados vinculados?\n\nEsta ação é irreversível.`)) return;
+    const confirmed = await confirmDialog(`Deletar "${nome}" e todos os dados vinculados?\n\nEsta ação é irreversível.`, 'Deletar usuário');
+    if (!confirmed) return;
     setActionId(id);
     try {
       await deleteAdminUsuario(id);
       setUsuarios(u => u.filter(x => x.id !== id));
-      window.alert('Usuário deletado com sucesso.');
+      await alertDialog('Usuário deletado com sucesso.', 'Sucesso');
     } catch (error) {
       showErrorAlert(error, 'Erro ao deletar usuário');
     } finally { setActionId(null); }
@@ -243,8 +331,10 @@ export default function AdminDashboard() {
     { label: 'Aprovados', value: stats.medicosAprovados, icon: 'check-circle' as const, color: Colors.success, bg: Colors.successLight },
     { label: 'Pendentes', value: stats.medicosPendentes, icon: 'clock' as const, color: Colors.warning, bg: Colors.warningLight },
     { label: 'Consultas', value: stats.totalConsultas, icon: 'clipboard-list' as const, color: Colors.info, bg: Colors.infoLight },
-    { label: 'Receita', value: `R$${Math.floor((stats.receitaTotal ?? 0) / 100)}`, icon: 'dollar-sign' as const, color: Colors.success, bg: Colors.successLight },
+    { label: 'Receita', value: formatBRL((stats.receitaTotal ?? 0) / 100), icon: 'dollar-sign' as const, color: Colors.success, bg: Colors.successLight },
   ] : [];
+
+  const crmCandidatosCount = pendentes.filter(hasCrmValidado).length;
 
   return (
     <div style={{ minHeight: '100vh', backgroundColor: Colors.bg }}>
@@ -266,7 +356,7 @@ export default function AdminDashboard() {
 
       <div style={{ padding: '20px 16px' }}>
         {statCards.length > 0 && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: Space.xl }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(96px, 1fr))', gap: 8, marginBottom: Space.xl, maxWidth: 560, width: '100%', marginLeft: 'auto', marginRight: 'auto' }}>
             {statCards.map(s => (
               <Card key={s.label} style={{ textAlign: 'center', padding: 12 }}>
                 <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 4 }}><Icon name={s.icon} color={s.color} size={20} /></div>
@@ -294,11 +384,19 @@ export default function AdminDashboard() {
             <Icon name="lock" color={Colors.error} size={18} />
             <span style={{ fontSize: Font.xs + 1, fontWeight: 700, color: Colors.textPrimary }}>Lista de bloqueio</span>
           </button>
+          <button
+            onClick={() => navigate('/admin/chamados')}
+            aria-label="Abrir fila de chamados de suporte"
+            style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: Colors.card, borderRadius: Radius.lg, padding: 14, border: `1px solid ${Colors.border}`, cursor: 'pointer', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}
+          >
+            <Icon name="clipboard-list" color={Colors.info} size={18} />
+            <span style={{ fontSize: Font.xs + 1, fontWeight: 700, color: Colors.textPrimary }}>Chamados</span>
+          </button>
         </div>
 
-        <div style={{ display: 'flex', gap: 4, backgroundColor: Colors.inputBg, borderRadius: Radius.md, padding: 4, marginBottom: Space.lg, overflowX: 'auto' }}>
+        <div role="tablist" aria-label="Seções do painel" style={{ display: 'flex', gap: 4, backgroundColor: Colors.inputBg, borderRadius: Radius.md, padding: 4, marginBottom: Space.lg, overflowX: 'auto' }}>
           {TABS.map(t => (
-            <button key={t.key} onClick={() => setTab(t.key)} style={{
+            <button key={t.key} id={tabId(t.key)} role="tab" aria-selected={tab === t.key} aria-controls={panelId(t.key)} tabIndex={tab === t.key ? 0 : -1} onKeyDown={e => handleTabKeyDown(e, t.key)} onClick={() => setTab(t.key)} style={{
               flex: '0 0 auto', padding: `${Space.sm}px ${Space.md}px`, borderRadius: Radius.sm,
               border: 'none', cursor: 'pointer', whiteSpace: 'nowrap', fontSize: Font.xs + 1, fontWeight: 700,
               backgroundColor: tab === t.key ? Colors.admin : 'transparent',
@@ -310,6 +408,16 @@ export default function AdminDashboard() {
           ))}
         </div>
 
+        <div role="tabpanel" id={panelId(tab)} aria-labelledby={tabId(tab)} tabIndex={0}>
+        {batchSummary && tab === 'pendentes' && (
+          <div
+            role={batchSummary.falhas.length > 0 ? 'alert' : 'status'}
+            style={{ backgroundColor: batchSummary.falhas.length > 0 ? Colors.errorLight : Colors.successLight, color: batchSummary.falhas.length > 0 ? Colors.error : Colors.success, borderRadius: Radius.md, padding: 12, marginBottom: Space.md, fontSize: Font.xs + 1, fontWeight: 600 }}
+          >
+            {batchSummary.aprovados} aprovados, {batchSummary.falhas.length} falharam
+            {batchSummary.falhas.length > 0 && <>: {batchSummary.falhas.join(', ')}</>}
+          </div>
+        )}
         {loadingTab ? (
           <><SkeletonCard /><SkeletonCard /></>
         ) : (
@@ -319,19 +427,21 @@ export default function AdminDashboard() {
                 ? <EmptyState title="Nenhum pendente" subtitle="Nenhum médico aguardando aprovação" />
                 : <>
                   <button
-                    disabled={actionId === '__crm__'}
+                    disabled={actionId === '__crm__' || crmCandidatosCount === 0}
+                    aria-disabled={actionId === '__crm__' || crmCandidatosCount === 0}
                     onClick={handleAutoAprovarCrmValidado}
-                    style={{ width: '100%', backgroundColor: Colors.info, borderRadius: Radius.md, padding: 14, border: 'none', color: '#fff', fontSize: 15, fontWeight: 800, cursor: actionId === '__crm__' ? 'not-allowed' : 'pointer', marginBottom: Space.sm, opacity: actionId === '__crm__' ? 0.6 : 1 }}
+                    title={crmCandidatosCount === 0 ? 'Nenhum médico pendente com CRM validado' : undefined}
+                    style={{ width: '100%', backgroundColor: Colors.info, borderRadius: Radius.md, padding: 14, border: 'none', color: '#fff', fontSize: 15, fontWeight: 800, cursor: actionId === '__crm__' || crmCandidatosCount === 0 ? 'not-allowed' : 'pointer', marginBottom: Space.sm, opacity: actionId === '__crm__' || crmCandidatosCount === 0 ? 0.6 : 1 }}
                   >
-                    {actionId === '__crm__' ? 'Processando...' : 'Autoaprovar CRM validado'}
+                    {actionId === '__crm__' ? 'Processando...' : crmCandidatosCount === 0 ? 'Autoaprovar CRM validado (nenhum elegível)' : `Autoaprovar CRM validado (${crmCandidatosCount})`}
                   </button>
                   {pendentes.length > 1 && (
                     <button
                       disabled={actionId === '__all__'}
                       onClick={handleAprovarTodos}
-                      style={{ width: '100%', backgroundColor: Colors.success, borderRadius: Radius.md, padding: 14, border: 'none', color: '#fff', fontSize: 15, fontWeight: 800, cursor: actionId === '__all__' ? 'not-allowed' : 'pointer', marginBottom: Space.md, opacity: actionId === '__all__' ? 0.6 : 1 }}
+                      style={{ width: '100%', backgroundColor: Colors.success, borderRadius: Radius.md, padding: 14, border: 'none', color: '#fff', fontSize: 15, fontWeight: 800, cursor: actionId === '__all__' ? 'not-allowed' : 'pointer', marginBottom: Space.md, opacity: actionId === '__all__' ? 0.6 : 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
                     >
-                      {actionId === '__all__' ? 'Aprovando...' : `✓ Aprovar Todos (${pendentes.length})`}
+                      {actionId === '__all__' ? 'Aprovando...' : <><Icon name="check-circle" size={18} color="#fff" /> Aprovar Todos ({pendentes.length})</>}
                     </button>
                   )}
                   {pendentes.map(m => (
@@ -341,7 +451,7 @@ export default function AdminDashboard() {
                       <div style={{ flex: 1, marginLeft: Space.md }}>
                         <div style={{ fontSize: Font.md, fontWeight: 700, color: Colors.textPrimary }}>{m.usuario?.nome ?? '—'}</div>
                         <div style={{ fontSize: Font.xs + 1, color: Colors.textSecondary, marginTop: 2 }}>{m.usuario?.email ?? '—'}</div>
-                        {m.cpf && <div style={{ fontSize: Font.xs + 1, color: Colors.textSecondary, marginTop: 2 }}>CPF: {m.cpf}</div>}
+                        {m.cpf && <div style={{ fontSize: Font.xs + 1, color: Colors.textSecondary, marginTop: 2 }}>CPF: {maskCpfPartial(m.cpf)}</div>}
                         {m.crm && <div style={{ fontSize: Font.xs + 1, color: Colors.admin, marginTop: 2, fontWeight: 700 }}>CRM: {m.crm}</div>}
                         {m.especialidades && m.especialidades.length > 0 && (
                           <div style={{ fontSize: Font.xs, color: Colors.textSecondary, marginTop: 2 }}>{m.especialidades.join(', ')}</div>
@@ -354,8 +464,8 @@ export default function AdminDashboard() {
                         <div style={{ flex: 1, textAlign: 'center', padding: 12 }}><div className="spinner--primary spinner" style={{ margin: '0 auto' }} /></div>
                       ) : (
                         <>
-                          <button onClick={() => handleAprovar(m.id)} style={{ flex: 1, backgroundColor: Colors.success, borderRadius: Radius.md, padding: 12, border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>✓ Aprovar</button>
-                          <button onClick={() => handleRejeitar(m.id)} style={{ flex: 1, backgroundColor: Colors.errorLight, borderRadius: Radius.md, padding: 12, border: 'none', color: Colors.error, fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>✕ Rejeitar</button>
+                          <button aria-label={`Aprovar médico ${m.usuario?.nome ?? m.id}`} onClick={() => handleAprovar(m.id)} style={{ flex: 1, backgroundColor: Colors.success, borderRadius: Radius.md, padding: 12, border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}><Icon name="check-circle" size={16} color="#fff" /> Aprovar</button>
+                          <button aria-label={`Rejeitar médico ${m.usuario?.nome ?? m.id}`} onClick={() => handleRejeitar(m.id)} style={{ flex: 1, backgroundColor: Colors.errorLight, borderRadius: Radius.md, padding: 12, border: 'none', color: Colors.error, fontSize: 14, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}><Icon name="x-circle" size={16} color={Colors.error} /> Rejeitar</button>
                         </>
                       )}
                     </div>
@@ -375,10 +485,79 @@ export default function AdminDashboard() {
                         <div style={{ fontSize: Font.sm, fontWeight: 700, color: Colors.textPrimary }}>{m.usuario?.nome ?? '—'}</div>
                         <div style={{ fontSize: Font.xs + 1, color: Colors.textSecondary, marginTop: 2 }}>{m.usuario?.email ?? '—'}</div>
                         {m.crm && <div style={{ fontSize: Font.xs, color: Colors.doctor, marginTop: 2, fontWeight: 600 }}>CRM: {m.crm}</div>}
-                        {m.cpf && <div style={{ fontSize: Font.xs, color: Colors.textMuted, marginTop: 2 }}>CPF: {m.cpf}</div>}
+                        {m.cpf && <div style={{ fontSize: Font.xs, color: Colors.textMuted, marginTop: 2 }}>CPF: {maskCpfPartial(m.cpf)}</div>}
                       </div>
                       <StatusBadge status={m.status} />
                     </div>
+                    {m.visibilidade && (
+                      <div data-testid={`visibilidade-${m.id}`} style={{ marginTop: Space.sm, paddingTop: Space.sm, borderTop: `1px solid ${Colors.border}`, fontSize: Font.xs, color: Colors.textSecondary }}>
+                        <div style={{ fontWeight: 700, color: m.visibilidade.visivel ? Colors.success : Colors.warning }}>
+                          {m.visibilidade.visivel ? 'Visível ao paciente' : 'Não aparece para o paciente'}
+                        </div>
+                        <div style={{ marginTop: 2 }}>
+                          Especialidade: {(m.especialidades ?? []).length ? (m.especialidades ?? []).join(', ') : 'não informada'} · Agenda ativa: {m.visibilidade.agendaAtiva ? 'sim' : 'não'}
+                        </div>
+                        {(m.disponibilidades ?? []).filter(d => d.ativo).map(d => (
+                          <div key={`${d.diaSemana}-${d.horaInicio}`} style={{ marginTop: 2 }}>
+                            {DIAS_SEMANA[d.diaSemana] ?? d.diaSemana}: {d.horaInicio}–{d.horaFim} ({d.duracaoSlot} min)
+                          </div>
+                        ))}
+                        {m.visibilidade.motivos.map(motivo => (
+                          <div key={motivo} style={{ marginTop: 2, color: Colors.warning }}>• {motivo}</div>
+                        ))}
+                        <button
+                          type="button"
+                          disabled={actionId === m.id}
+                          onClick={() => handleDefinirEspecialidade(m)}
+                          style={{ marginTop: Space.sm, background: 'none', border: `1px solid ${Colors.doctor}`, color: Colors.doctor, borderRadius: Radius.md, padding: '4px 10px', fontSize: Font.xs, fontWeight: 600, cursor: 'pointer' }}
+                        >
+                          {(m.especialidades ?? []).length ? 'Alterar especialidade' : 'Definir especialidade'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => (agendaAberta === m.id ? setAgendaAberta(null) : abrirAgenda(m))}
+                          style={{ marginTop: Space.sm, marginLeft: Space.sm, background: 'none', border: `1px solid ${Colors.doctor}`, color: Colors.doctor, borderRadius: Radius.md, padding: '4px 10px', fontSize: Font.xs, fontWeight: 600, cursor: 'pointer' }}
+                        >
+                          {agendaAberta === m.id ? 'Fechar agenda' : 'Editar agenda'}
+                        </button>
+                        {agendaAberta === m.id && (
+                          <div data-testid={`agenda-${m.id}`} style={{ marginTop: Space.sm }}>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                              {DIAS_SEMANA.map((nome, i) => (
+                                <label key={nome} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={agendaDias.includes(i)}
+                                    onChange={e => setAgendaDias(d => (e.target.checked ? [...d, i] : d.filter(x => x !== i)))}
+                                  />
+                                  {nome.slice(0, 3)}
+                                </label>
+                              ))}
+                            </div>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: Space.sm, alignItems: 'center' }}>
+                              <label>Início <input type="time" value={agendaInicio} onChange={e => setAgendaInicio(e.target.value)} /></label>
+                              <label>Fim <input type="time" value={agendaFim} onChange={e => setAgendaFim(e.target.value)} /></label>
+                              <label>
+                                Consulta{' '}
+                                <select value={agendaSlot} onChange={e => setAgendaSlot(Number(e.target.value))}>
+                                  {[15, 20, 30, 45, 60].map(n => <option key={n} value={n}>{n} min</option>)}
+                                </select>
+                              </label>
+                            </div>
+                            <div style={{ display: 'flex', gap: 8, marginTop: Space.sm }}>
+                              <button type="button" disabled={actionId === m.id} onClick={() => salvarAgenda(m, true)}
+                                style={{ background: Colors.doctor, color: '#fff', border: 'none', borderRadius: Radius.md, padding: '6px 12px', fontSize: Font.xs, fontWeight: 600, cursor: 'pointer' }}>
+                                Salvar horários
+                              </button>
+                              <button type="button" disabled={actionId === m.id} onClick={() => salvarAgenda(m, false)}
+                                style={{ background: 'none', color: Colors.warning, border: `1px solid ${Colors.warning}`, borderRadius: Radius.md, padding: '6px 12px', fontSize: Font.xs, fontWeight: 600, cursor: 'pointer' }}>
+                                Desativar agenda
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </Card>
                 ))
             )}
@@ -390,6 +569,11 @@ export default function AdminDashboard() {
                   const anyC = c as any;
                   const pacNome = anyC.paciente?.usuario?.nome || anyC.pacienteNome || 'Paciente';
                   const medNome = anyC.medico?.usuario?.nome || anyC.medicoNome || 'Médico';
+                  // ACEITA com o horário passado espera um desfecho; CANCELADA pode ter sido engano.
+                  const aguardaDesfecho = podeFinalizarConsulta(c);
+                  const canceladaPassada = isConsultaCancelada(c.status) && new Date(c.data ?? '').getTime() <= Date.now();
+                  const ocupado = actionId === c.id;
+                  const botao = { flex: 1, border: 'none', borderRadius: Radius.sm, padding: '8px 12px', fontSize: 12, fontWeight: 700, cursor: ocupado ? 'not-allowed' : 'pointer', opacity: ocupado ? 0.5 : 1 } as const;
                   return (
                     <Card key={c.id} style={{ marginBottom: Space.md }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
@@ -401,6 +585,20 @@ export default function AdminDashboard() {
                         </div>
                         <StatusBadge status={c.status} />
                       </div>
+                      {(aguardaDesfecho || canceladaPassada) && (
+                        <div style={{ display: 'flex', gap: Space.sm, marginTop: Space.md }}>
+                          <button type="button" disabled={ocupado} aria-label={`A consulta de ${pacNome} aconteceu`} onClick={() => handleDesfecho(c.id, 'CONCLUIDA')}
+                            style={{ ...botao, backgroundColor: Colors.successLight, color: Colors.successText }}>
+                            A consulta aconteceu
+                          </button>
+                          {aguardaDesfecho && (
+                            <button type="button" disabled={ocupado} aria-label={`A consulta de ${pacNome} não aconteceu`} onClick={() => handleDesfecho(c.id, 'CANCELADA')}
+                              style={{ ...botao, backgroundColor: Colors.errorLight, color: Colors.errorText }}>
+                              Não aconteceu
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </Card>
                   );
                 })
@@ -417,15 +615,16 @@ export default function AdminDashboard() {
                         <div style={{ fontSize: Font.sm, fontWeight: 700, color: Colors.textPrimary }}>{u.nome}</div>
                         <div style={{ fontSize: Font.xs + 1, color: Colors.textSecondary, marginTop: 2 }}>{u.email}</div>
                         <div style={{ fontSize: Font.xs, color: Colors.textMuted, marginTop: 2 }}>
-                          {u.tipo}{u.criadoEm ? ` · ${formatDate(u.criadoEm)}` : ''}
+                          {formatRoleLabel(u.tipo)}{u.criadoEm ? ` · ${formatDate(u.criadoEm)}` : ''}
                         </div>
                       </div>
                       {u.tipo !== 'ADMIN' && (
                         <button
                           disabled={actionId === u.id}
+                          aria-label={`Excluir usuário ${u.nome}`}
                           onClick={() => handleDeleteUsuario(u.id, u.nome)}
                           style={{ backgroundColor: Colors.errorLight, border: 'none', borderRadius: Radius.sm, padding: '6px 12px', color: Colors.error, fontSize: 12, fontWeight: 700, cursor: actionId === u.id ? 'not-allowed' : 'pointer', opacity: actionId === u.id ? 0.5 : 1 }}>
-                          {actionId === u.id ? '...' : 'Deletar'}
+                          {actionId === u.id ? 'Excluindo...' : 'Excluir'}
                         </button>
                       )}
                     </div>
@@ -434,6 +633,7 @@ export default function AdminDashboard() {
             )}
           </>
         )}
+        </div>
       </div>
     </div>
   );
