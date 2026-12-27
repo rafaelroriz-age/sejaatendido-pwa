@@ -133,7 +133,9 @@ export default function DoctorDashboard() {
       if (codigo === 'CONFIRMACAO_PENDENTE') {
         // Lista antiga (a pergunta acabou de ser feita) ou resposta dada antes de recarregar a tela.
         await loadConsultas();
-        void alertDialog('Se o card perguntar "A consulta aconteceu?", responda por lá. Se você já respondeu, não precisa fazer mais nada: a consulta é concluída automaticamente.', 'Aguardando confirmação');
+        const erro = (error as { response?: { data?: { erro?: string } } }).response?.data?.erro ?? '';
+        // Falta registro de presença: a pergunta ainda não foi feita, então o motivo é outro.
+        void alertDialog(/não há registro/i.test(erro) ? erro : 'Se o card perguntar "A consulta aconteceu?", responda por lá. Se você já respondeu, não precisa fazer mais nada: a consulta é concluída automaticamente.', 'Aguardando confirmação');
         return;
       }
       showErrorAlert(error, 'Erro ao atualizar consulta');
