@@ -1184,6 +1184,8 @@ export interface DadosBancarios {
   banco?: string;
   agencia?: string;
   conta?: string;
+  /** O backend exige só para trocar uma chave Pix já cadastrada. */
+  senhaAtual?: string;
 }
 
 export type DadosBancariosPerfil = 'MEDICO' | 'PACIENTE';
@@ -1212,6 +1214,7 @@ export async function saveDadosBancarios(data: DadosBancarios, perfil: DadosBanc
     banco: data.banco,
     agencia: data.agencia,
     conta: data.conta,
+    ...(data.senhaAtual ? { senhaAtual: data.senhaAtual } : {}),
   });
 }
 

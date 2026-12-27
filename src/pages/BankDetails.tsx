@@ -103,6 +103,9 @@ export default function BankDetails() {
   const [dadosLoadError, setDadosLoadError] = useState(false);
   const [saveMsg, setSaveMsg] = useState('');
   const [saveError, setSaveError] = useState('');
+  // Trocar a chave Pix pede a senha: quem decide é o backend, que sabe qual é a chave atual.
+  const [pedirSenha, setPedirSenha] = useState(false);
+  const [senhaAtual, setSenhaAtual] = useState('');
 
   // Paciente — cartões salvos (estilo Uber: token reutilizável persistido pelo
   // backend, ver services/api.ts fetchCartoesSalvos/salvarCartao/removerCartaoSalvo).
@@ -260,12 +263,23 @@ export default function BankDetails() {
         banco: showBanco ? bancoSelecionado : undefined,
         agencia: showBanco ? agencia : undefined,
         conta: showBanco ? conta : undefined,
+        ...(pedirSenha && senhaAtual ? { senhaAtual } : {}),
       }, perfil);
+
+      setPedirSenha(false);
+      setSenhaAtual('');
 
       setSaveMsg('Dados bancários salvos com sucesso!');
       setSaveError('');
       setTimeout(() => setSaveMsg(''), 3000);
-    } catch {
+    } catch (err) {
+      const resposta = (err as { response?: { data?: { erro?: string; codigo?: string } } })?.response?.data;
+      if (resposta?.codigo?.startsWith('SENHA_')) {
+        setPedirSenha(true);
+        setSenhaAtual('');
+        setSaveError(resposta.erro || 'Informe a senha atual para alterar a chave Pix');
+        return;
+      }
       setSaveError('Não foi possível salvar os dados bancários.');
     } finally {
       setLoading(false);
@@ -508,6 +522,27 @@ export default function BankDetails() {
               )}
             </div>
           </>
+        )}
+
+        {!isPaciente && pedirSenha && (
+          <div style={{ marginBottom: 16 }}>
+            <label htmlFor="senha-chave-pix" style={{ display: 'block', fontSize: 14, fontWeight: 600, color: Colors.textPrimary, marginBottom: 8 }}>
+              Senha atual
+            </label>
+            <input
+              id="senha-chave-pix"
+              type="password"
+              autoComplete="current-password"
+              value={senhaAtual}
+              onChange={e => setSenhaAtual(e.target.value)}
+              disabled={loading}
+              aria-describedby="senha-chave-pix-ajuda"
+              style={inputStyle}
+            />
+            <p id="senha-chave-pix-ajuda" style={{ fontSize: 13, color: Colors.textSecondary, marginTop: 6 }}>
+              Por segurança, depois da troca os repasses ficam retidos por 24 horas e saem no envio seguinte (diário, às 8h).
+            </p>
+          </div>
         )}
 
         {!isPaciente && (

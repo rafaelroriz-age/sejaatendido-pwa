@@ -96,6 +96,16 @@ describe('DoctorDashboard (sejaatendido-pwa)', () => {
     expect(alertDialogMock).toHaveBeenCalled();
   });
 
+  it('Finalizar sem registro de presença: mostra o motivo do backend', async () => {
+    const erro = 'Ainda não há registro de que os dois entraram na consulta.';
+    fetchConsultasMock.mockResolvedValue([aceita]);
+    confirmDialogMock.mockResolvedValue(true);
+    updateConsultaMock.mockRejectedValue({ response: { status: 409, data: { codigo: 'CONFIRMACAO_PENDENTE', erro } } });
+    renderDash();
+    fireEvent.click(await screen.findByRole('button', { name: 'Finalizar' }));
+    await waitFor(() => expect(alertDialogMock).toHaveBeenCalledWith(erro, 'Aguardando confirmação'));
+  });
+
   it('mostra estado vazio explícito sem consultas', async () => {
     fetchConsultasMock.mockResolvedValue([]);
     renderDash();
